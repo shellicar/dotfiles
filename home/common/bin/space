@@ -74,16 +74,13 @@ command -v worktree_lock_reason >/dev/null 2>&1 || . "$HERE/../lib/git-common.sh
 # shellcheck source=../lib/picker.sh
 command -v picker_loop >/dev/null 2>&1 || . "$HERE/../lib/picker.sh"
 # The per-OS halves are linked into ~/lib by install.sh from home/<os>/lib, so
-# they sit beside the libraries above only once installed.
-if ! command -v space_cache_dir >/dev/null 2>&1; then
-  [ -f "$HERE/../lib/space-os.sh" ] || {
-    echo "space: $HERE/../lib/space-os.sh not found; install.sh links it from home/<os>/lib" >&2; exit 64; }
+# they sit beside the libraries above only once installed. main refuses to scan
+# without them; --help works either way.
+if ! command -v space_cache_dir >/dev/null 2>&1 && [ -f "$HERE/../lib/space-os.sh" ]; then
   # shellcheck source=../../linux/lib/space-os.sh
   . "$HERE/../lib/space-os.sh"
 fi
-if ! command -v space_disk_name >/dev/null 2>&1; then
-  [ -f "$HERE/../lib/space-disk.sh" ] || {
-    echo "space: $HERE/../lib/space-disk.sh not found; install.sh links it from home/<os>/lib" >&2; exit 64; }
+if ! command -v space_disk_name >/dev/null 2>&1 && [ -f "$HERE/../lib/space-disk.sh" ]; then
   # shellcheck source=../../linux/lib/space-disk.sh
   . "$HERE/../lib/space-disk.sh"
 fi
@@ -1155,13 +1152,13 @@ outcome() {
   if [ "$1" -eq 0 ]; then
     REMOVED=$((REMOVED + 1)); log_line ok "$2" "$3"
   else
-    FAILED=$((FAILED + 1)); log_line failed "$2" "$3"
+    FAIL_COUNT=$((FAIL_COUNT + 1)); log_line failed "$2" "$3"
     printf '  %bfailed%b  %s\n' "$YELLOW" "$RESET" "$3"
   fi
 }
 
 skipped() {
-  FAILED=$((FAILED + 1)); log_line skipped "$1" "$2"
+  FAIL_COUNT=$((FAIL_COUNT + 1)); log_line skipped "$1" "$2"
   printf '  %bskipped%b  %s: %s\n' "$YELLOW" "$RESET" "$2" "$3"
 }
 
@@ -1169,7 +1166,7 @@ skipped() {
 # a worktree that has been locked since the scan is left alone, and a Rust
 # build folder that no longer looks like one is too.
 run_removal() {
-  REMOVED=0; FAILED=0
+  REMOVED=0; FAIL_COUNT=0
   while IFS="$TAB" read -r verb id target; do
     [ -n "$verb" ] || continue
     case "$verb" in
@@ -1248,6 +1245,11 @@ scan() {
 
 main() {
   parse_args "$@"
+  for f in space_cache_dir space_disk_name; do
+    command -v "$f" >/dev/null 2>&1 && continue
+    echo "space: the per-OS libraries are not beside it in $HERE/../lib; install.sh links them from home/<os>/lib" >&2
+    exit 64
+  done
   # TODO(claude): undecided: what counts as having a terminal. Both stdin
   # (keys) and stdout (the picker) must be one for now.
   if [ "$PLAN_ONLY" = false ] && { ! [ -t 0 ] || ! [ -t 1 ]; }; then
@@ -1283,7 +1285,7 @@ main() {
   sleep 5
   log_removal
   run_removal
-  printf '\n%bremoved %s, %s failed or skipped%b\n' "$DIM" "$REMOVED" "$FAILED" "$RESET"
+  printf '\n%bremoved %s, %s failed or skipped%b\n' "$DIM" "$REMOVED" "$FAIL_COUNT" "$RESET"
 }
 
 # Sourcing this file defines its functions and runs nothing, so a test can call
