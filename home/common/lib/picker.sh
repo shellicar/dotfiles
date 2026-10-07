@@ -103,12 +103,12 @@ picker_members() {
 # The group a line belongs to as PARENT, or empty.
 picker_parent() {
   PARENT=''
-  rest=${PICKER_GROUPS#"$PICKER_NL"}
-  while [ -n "$rest" ]; do
-    gl=${rest%%"$PICKER_NL"*}
-    case "$rest" in *"$PICKER_NL"*) rest=${rest#*"$PICKER_NL"} ;; *) rest='' ;; esac
-    case "${gl#*"$PICKER_TAB"}" in
-      *" $1 "*) PARENT=${gl%%"$PICKER_TAB"*}; return 0 ;;
+  picker_rest=${PICKER_GROUPS#"$PICKER_NL"}
+  while [ -n "$picker_rest" ]; do
+    picker_gl=${picker_rest%%"$PICKER_NL"*}
+    case "$picker_rest" in *"$PICKER_NL"*) picker_rest=${picker_rest#*"$PICKER_NL"} ;; *) picker_rest='' ;; esac
+    case "${picker_gl#*"$PICKER_TAB"}" in
+      *" $1 "*) PARENT=${picker_gl%%"$PICKER_TAB"*}; return 0 ;;
     esac
   done
   return 0
@@ -119,18 +119,18 @@ picker_parent() {
 # members and none of them can be ticked.
 picker_group_state() {
   picker_members "$1"
-  tickable=0; ticked=0; members=0
+  picker_tk=0; picker_td=0; picker_mc=0
   for m in $MEMBERS; do
-    members=$((members + 1))
+    picker_mc=$((picker_mc + 1))
     has "$m" "$BLOCKED" && continue
-    tickable=$((tickable + 1))
-    has "$m" "$SELECTED" && ticked=$((ticked + 1))
+    picker_tk=$((picker_tk + 1))
+    has "$m" "$SELECTED" && picker_td=$((picker_td + 1))
   done
-  if [ "$tickable" -eq 0 ]; then
+  if [ "$picker_tk" -eq 0 ]; then
     GSTATE=off
-    [ "$members" -gt 0 ] && GSTATE=skip
-  elif [ "$ticked" -eq "$tickable" ]; then GSTATE=on
-  elif [ "$ticked" -eq 0 ]; then GSTATE=off
+    [ "$picker_mc" -gt 0 ] && GSTATE=skip
+  elif [ "$picker_td" -eq "$picker_tk" ]; then GSTATE=on
+  elif [ "$picker_td" -eq 0 ]; then GSTATE=off
   else GSTATE=some
   fi
   return 0
