@@ -11,7 +11,7 @@ describe "help lists every option the command accepts"
 # and not to the comment is accepted and undocumented, and a slice that drifts
 # from the comment silently drops the tail.
 
-for cmd in git-refresh git-cleanup; do
+for cmd in git-refresh git-cleanup space; do
   help=$("$REPO/home/common/bin/$cmd" --help 2>&1)
   accepted=$(sed -n '/^ *case "\$arg" in/,/^ *esac/p;/^ *case "\$1" in/,/^ *esac/p' \
     "$REPO/home/common/bin/$cmd" |
