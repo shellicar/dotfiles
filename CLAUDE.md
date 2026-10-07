@@ -27,9 +27,12 @@ not supported. Nothing here has to make zsh work on Linux or bash work on macOS.
   first. Keep it idempotent and re-runnable.
 - **`home/macos/.gitconfig` and `home/linux/.gitconfig` are the live `~/.gitconfig`**
   (symlinked). Edits take effect immediately on the running machine.
-- **`bin/` tools are dry-run by default.** Anything that deletes, rewrites history
-  or force-pushes prints its plan on no args; `--apply` is the only flag that acts.
-  Every other flag narrows *what is in the plan*, never causes it to happen.
+- **`bin/` tools never act without being told to.** A non-interactive tool that
+  deletes, rewrites history or force-pushes prints its plan by default, and
+  `--apply` is the only flag that acts; every other flag narrows *what is in the
+  plan*, never causes it to happen. In an interactive tool, confirming the
+  selection is the apply, and it must be followed by a 5-second delay that ctrl-c
+  aborts.
 - **Anything destined for `$HOME` lives under `home/`.** `install.sh` walks that
   tree and nothing else. Directories are linked per-file unless named in
   `is_whole_dir()`, which symlinks the directory itself: `.hammerspoon`, and
@@ -79,6 +82,8 @@ logic: extract it here instead.
   & Compare view
 - `azure-files-sync`: keep local folders and Azure Files shares in step, both
   ways, as set in `${XDG_CONFIG_HOME:-~/.config}/azure-files-sync/`
+- `space`: find what can be deleted to free disk space, measured per disk, and
+  delete what is picked from an interactive list
 - `gitversion` — GitVersion wrapper
 - `tmux-snapshot`, `tmux-snapshot-watch` — capture and rehydrate a tmux server's
   layout
