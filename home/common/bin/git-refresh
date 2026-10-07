@@ -46,6 +46,8 @@ TOOL='git refresh'
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=../lib/git-common.sh
 command -v resolve_main >/dev/null 2>&1 || . "$DIR/../lib/git-common.sh"
+# shellcheck source=../lib/picker.sh
+command -v picker_loop >/dev/null 2>&1 || . "$DIR/../lib/picker.sh"
 
 plan_only=false
 NO_FETCH=false
@@ -63,8 +65,6 @@ ADO_RESOURCE=499b84ac-1321-427f-aa17-267ca6975798
 TAB=$(printf '\t')
 NL='
 '
-E=$(printf '\033')
-STRIKE="${E}[9m"; UNSTRIKE="${E}[29m"; INV="${E}[7m"
 
 parse_args() {
   # while/shift, not for-in: three of these take the argument that follows them,
@@ -264,37 +264,9 @@ step_done "$(printf '%s%s' "$BFACTS" "$DFACTS" | grep -c .) targets"
 
 # ── deriving the operations, after every keystroke ──────────────────────────
 
-SELECTED=' '
-SEEN=' '
-BLOCKED=' '
-ROWS=''
-COUNT=0
-PICKED=0
-CUR=1
-TOP=1
+# What is ticked, and the cursor, are the picker library's (SELECTED, SEEN,
+# BLOCKED, note_default and the rest). This file decides what the rows are.
 IC='  '
-
-select_op() { has "$1" "$SELECTED" || SELECTED="$SELECTED$1 "; return 0; }
-# Parameter expansion, not sed: nearly every branch name has a slash in it and
-# sed would read it as the end of the pattern.
-deselect_op() {
-  case "$SELECTED" in
-    *" $1 "*) SELECTED="${SELECTED%%" $1 "*} ${SELECTED#*" $1 "}" ;;
-  esac
-  return 0
-}
-mark_seen() { has "$1" "$SEEN" || SEEN="$SEEN$1 "; return 0; }
-block_op() { has "$1" "$BLOCKED" || BLOCKED="$BLOCKED$1 "; return 0; }
-
-# First sight applies the default; after that the choice is yours, and an
-# operation that becomes unavailable is masked rather than deselected so it
-# comes back the way you left it.
-note_default() {
-  has "$1" "$SEEN" && return 0
-  mark_seen "$1"
-  [ "$2" = on ] && select_op "$1"
-  return 0
-}
 
 icon_of() {
   case "$1" in
@@ -500,135 +472,46 @@ EOF
 
 # ── the screen ──────────────────────────────────────────────────────────────
 
-draw() {
-  size=$(stty size 2>/dev/null) || size='24 80'
-  height=${size%% *}
-  width=${size##* }
-  case "$height" in ''|*[!0-9]*) height=24 ;; esac
-  case "$width" in ''|*[!0-9]*) width=80 ;; esac
-  # The frame never runs past the bottom of the pane, or the terminal scrolls
-  # and takes the header and the cursor row off the top. The header and the
-  # footer take four lines and one is spare, so the rows and the section share
-  # the rest. The rows come first: they are what you act on.
-  budget=$((height - 5))
-  avail=$COUNT
-  [ "$avail" -gt "$budget" ] && avail=$budget
-  # A pane under six lines is too short for the header, one row and the
-  # footer. One row is drawn anyway, so there the frame is taller than the pane.
-  [ "$avail" -lt 1 ] && avail=1
-  # The section gets what is left, and say_noted cuts itself to fit.
-  room=$((budget - avail))
-  text=$((width - 10))
-  [ "$text" -lt 20 ] && text=20
+# What the picker library asks of this command. The frame, the cursor, the
+# keys and the loop are the library's; these say what the list is and how a
+# row reads.
+picker_rebuild() { derive; }
 
-  [ "$CUR" -lt "$TOP" ] && TOP=$CUR
-  [ "$CUR" -ge $((TOP + avail)) ] && TOP=$((CUR - avail + 1))
-  [ "$TOP" -lt 1 ] && TOP=1
-
-  printf '%b[?2026h%b[H%b[2J' "$E" "$E" "$E"
+picker_header() {
   printf '%b%s%b  %b[x] runs, [ ] does not, [-] unavailable%b\n' \
     "$BOLD" "$MAIN" "$RESET" "$DIM" "$RESET"
+}
 
-  i=0
-  while IFS="$TAB" read -r op state kind action target why ign n class meta stash; do
-    [ -z "$op" ] && continue
-    i=$((i + 1))
-    [ "$i" -lt "$TOP" ] && continue
-    [ "$i" -ge $((TOP + avail)) ] && continue
-    if [ "$i" -eq "$CUR" ]; then point="$INV>$RESET"; else point=' '; fi
-    [ "$why" = - ] && why=''
-    body="$action  $why"
-    if [ "$state" = on ]; then icon_of "$kind"; else IC='• '; fi
-    # The class icon carries its own reset, so the dim of an unselected row is
-    # reopened after it.
-    class_icon "$class"
-    case "$state" in
-      on)   printf ' %b %b[x]%b %b %s %.*s %b\n' "$point" "$GREEN" "$RESET" "$CICON" "$IC" "$text" "$body" "$meta" ;;
-      off)  printf ' %b %b[ ] %b%b %s %.*s %b%b\n' "$point" "$DIM" "$CICON" "$DIM" "$IC" "$text" "$body" "$meta" "$RESET" ;;
-      skip) printf ' %b %b[-] %b%b %s %b%.*s%b %b\n' "$point" "$DIM" "$CICON" "$DIM" "$IC" "$STRIKE" "$text" "$body" "$UNSTRIKE$RESET" "$meta" ;;
-    esac
-  done <<EOF
-$ROWS
+PICKER_KEYS='up/down move, space toggles, r runs, q quits. enter does nothing.'
+
+# The boxes are drawn here rather than by the library, because the dim of an
+# unticked row runs on from its box into the rest of the line.
+picker_line() {
+  point=$1
+  IFS="$TAB" read -r op state kind action target why ign n class meta stash <<EOF
+$2
 EOF
-
-  # What was looked at and has no valid action, which nothing on the list says
-  # otherwise. Not part of the list, so the cursor never reaches it.
-  say_noted "$room"
-
-  last=$((TOP + avail - 1))
-  [ "$last" -gt "$COUNT" ] && last=$COUNT
-  printf '\n%b%s selected   showing %s-%s of %s%b\n' \
-    "$DIM" "$PICKED" "$TOP" "$last" "$COUNT" "$RESET"
-  printf '%bup/down move, space toggles, r runs, q quits. enter does nothing.%b' "$DIM" "$RESET"
-  printf '%b[?2026l' "$E"
-}
-
-toggle_current() {
-  op=$(printf '%s' "$ROWS" | awk -F"$TAB" -v k="$CUR" 'NR==k{print $1; exit}')
-  [ -z "$op" ] && return 0
-  has "$op" "$BLOCKED" && return 0
-  if has "$op" "$SELECTED"; then deselect_op "$op"; else select_op "$op"; fi
-  return 0
-}
-
-readkey() {
-  k=$(dd bs=1 count=1 2>/dev/null)
-  if [ "$k" = "$E" ]; then
-    k=$(dd bs=1 count=1 2>/dev/null)
-    [ "$k" = '[' ] || { KEY=other; return 0; }
-    k=$(dd bs=1 count=1 2>/dev/null)
-    case "$k" in A) KEY=up ;; B) KEY=down ;; *) KEY=other ;; esac
-    return 0
-  fi
-  # Nothing read is the read timing out, which the picker's terminal settings
-  # make it do several times a second so a resize is noticed between keys.
-  # Enter reads as nothing too, since $() drops the newline, and it does
-  # nothing either way.
-  case "$k" in
-    '')  KEY=none ;;
-    ' ') KEY=space ;;
-    q|Q) KEY=quit ;;
-    r|R) KEY=run ;;
-    j|J) KEY=down ;;
-    k|K) KEY=up ;;
-    *)   KEY=other ;;
+  text=$((width - 10))
+  [ "$text" -lt 20 ] && text=20
+  [ "$why" = - ] && why=''
+  body="$action  $why"
+  if [ "$state" = on ]; then icon_of "$kind"; else IC='• '; fi
+  # The class icon carries its own reset, so the dim of an unselected row is
+  # reopened after it.
+  class_icon "$class"
+  case "$state" in
+    on)   printf ' %b %b[x]%b %b %s %.*s %b\n' "$point" "$GREEN" "$RESET" "$CICON" "$IC" "$text" "$body" "$meta" ;;
+    off)  printf ' %b %b[ ] %b%b %s %.*s %b%b\n' "$point" "$DIM" "$CICON" "$DIM" "$IC" "$text" "$body" "$meta" "$RESET" ;;
+    skip) printf ' %b %b[-] %b%b %s %b%.*s%b %b\n' "$point" "$DIM" "$CICON" "$DIM" "$IC" "$STRIKE" "$text" "$body" "$UNSTRIKE$RESET" "$meta" ;;
   esac
-  return 0
 }
 
-# Draws, reads a key, acts on it, and draws again, until you run or quit.
-# Leaves VERDICT set to run or quit.
-#
-# A resize redraws at the new size without waiting for a key. The trap only
-# notes it: a trap runs once the command the shell is waiting on returns, and
-# dd ignores the signal, so readkey's read is what has to come back. It does,
-# because the picker's terminal settings make a read with nothing to read time
-# out (stty min 0 time 2). A timeout with no resize redraws nothing.
-picker_loop() {
-  RESIZED=no
-  trap 'RESIZED=yes' WINCH
-  VERDICT=quit
-  while :; do
-    derive
-    [ "$CUR" -gt "$COUNT" ] && CUR=$COUNT
-    [ "$CUR" -lt 1 ] && CUR=1
-    RESIZED=no
-    draw
-    while :; do
-      readkey
-      [ "$KEY" = none ] && [ "$RESIZED" = no ] && continue
-      break
-    done
-    case "$KEY" in
-      up)    [ "$CUR" -gt 1 ] && CUR=$((CUR - 1)) ;;
-      down)  [ "$CUR" -lt "$COUNT" ] && CUR=$((CUR + 1)) ;;
-      space) toggle_current ;;
-      run)   VERDICT=run; break ;;
-      quit)  VERDICT=quit; break ;;
-    esac
-  done
-  trap - WINCH
-}
+# What was looked at and has no valid action, which nothing on the list says
+# otherwise. Not part of the list, so the cursor never reaches it.
+picker_below() { say_noted "$1"; }
+
+# The frame, under the name the tests draw it by.
+draw() { picker_draw; }
 
 # What is selected, in the order it will happen. Printed before the countdown as
 # well as by --plan: leaving the alternate screen takes the list with it, and
@@ -775,35 +658,12 @@ fi
 say_environment
 say_noted
 
-SAVED=$(stty -g)
-restore() { stty "$SAVED" 2>/dev/null; printf '%b[?2026l%b[?7h%b[?25h%b[?1049l' "$E" "$E" "$E" "$E"; }
-# Every signal that would otherwise kill this, because a process killed by one
-# never reaches the shell's exit path and so never runs the EXIT trap. What is
-# left behind is a terminal still in raw mode with the alternate screen up: no
-# echo and no line editing. QUIT is the reachable one, since stty -icanon -echo
-# leaves ISIG on and ctrl-\ still fires from inside the selector.
-#
-# Each exits as well as restoring. Restoring alone lets the loop carry on
-# against a terminal that is no longer in raw mode.
-trap 'restore; exit 129' HUP
-trap 'restore; exit 130' INT
-trap 'restore; exit 131' QUIT
-trap 'restore; exit 143' TERM
-trap 'restore' EXIT
-
-# min 0 time 2: a read with nothing to read gives up after 0.2s, so picker_loop
-# can notice a resize between keys.
-stty -icanon -echo min 0 time 2
-# Line wrap off while the picker is up, so a line wider than the terminal is cut
-# at the edge instead of taking a second row. draw counts one row per line of
-# the section below the list, which say_noted does not cut to the width.
-# restore turns line wrap back on.
-printf '%b[?1049h%b[?25l%b[?7l' "$E" "$E" "$E"
-
+# Line wrap is off while the picker is up, which matters here because the
+# frame counts one row per line of the section below the list, and say_noted
+# does not cut its lines to the width.
+picker_open
 picker_loop
-
-restore
-trap - EXIT HUP INT QUIT TERM
+picker_close
 
 [ "$VERDICT" = quit ] && { printf 'nothing done\n'; exit 0; }
 

@@ -16,6 +16,13 @@ TAB=$(printf '\t')
 NL='
 '
 
+# The picker library, sourced here because a command that uses it finds it
+# relative to its own path, and a case that sources the command runs with $0
+# set to the case, where that path does not lead to the library. The path
+# below is for the linter, which reads it from the case's directory.
+# shellcheck source=../../home/common/lib/picker.sh
+. "$REPO/home/common/lib/picker.sh"
+
 CASE_NAME=''
 describe() { CASE_NAME=$1; }
 
