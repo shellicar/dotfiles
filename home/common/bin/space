@@ -138,6 +138,9 @@ docker_kib() {
 tilde() { case "$1" in "$HOME") printf '~' ;; "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
 
 # One line on stderr, rewritten in place, while the scan runs.
+#
+# TODO(claude): undecided: whether progress shows when stderr is not a
+# terminal. It does not for now, since rewriting in place needs one.
 progress() { [ -t 2 ] && printf '\r%b[K%s' "$E" "$1" >&2; return 0; }
 progress_done() { [ -t 2 ] && printf '\r%b[K' "$E" >&2; return 0; }
 
@@ -701,6 +704,8 @@ place_rows() {
       if [ -n "$special" ]; then
         head="$special · $(human "$used") used"; short=${special%% · *}
       else
+        # TODO(claude): undecided: the wording of a header for a disk with no
+        # special name. Its mount point and filesystem type for now.
         head="$mount · ${fst:-disk} · $(human "$used") used"; short=$mount
       fi
     fi
@@ -808,6 +813,10 @@ EOF
       n=0 f=0
       eval "n=\$N_$rid f=\$F_$rid"
       eval "L_$rid=0 H_$rid=0 D_$rid=-"
+      # TODO(claude): undecided: how a namespace row with only some of its
+      # images in use is shown. It stays tickable, its held images are left
+      # out of what it removes and frees, and its detail counts them; only a
+      # row whose every image is held is protected.
       if [ "$f" -eq "$n" ]; then block_op "$rid"; eval "D_$rid='in use by a container'"
       elif [ "$f" -gt 0 ]; then eval "D_$rid='$f of $n in use by a container'"
       fi
@@ -858,6 +867,10 @@ EOF
   while IFS="$TAB" read -r id kind grp sect name items size own detail prot def co; do
     [ -n "$id" ] || continue
     gid="g$sect$grp"
+    # The footer's "N selected" counts ticked rows, open or closed.
+    #
+    # TODO(claude): undecided: what "N selected" counts. Ticked rows for now;
+    # it could count ticked lines on screen, or items.
     if has "$id" "$BLOCKED"; then st=skip
     elif has "$id" "$SELECTED"; then st=on; PICKED=$((PICKED + 1))
     else st=off
@@ -999,12 +1012,12 @@ EOF
   pad_left "$items" 5; items=$PAD
   pad_left "$size" 7; size=$PAD
   pad_left "$frees" 12; frees=$PAD
-  case "$state" in
-    on)   printf ' %b %b[x]%b %s %s %s %s %s  %s\n' "$point" "$GREEN" "$RESET" "$mark" "$FIT" "$items" "$size" "$frees" "$detail" ;;
-    some) printf ' %b [~] %s %s %s %s %s  %s\n' "$point" "$mark" "$FIT" "$items" "$size" "$frees" "$detail" ;;
-    skip) printf ' %b %b[-] %s %b%s %s %s %s%b  %s%b\n' "$point" "$DIM" "$mark" "$STRIKE" "$FIT" "$items" "$size" "$frees" "$UNSTRIKE" "$detail" "$RESET" ;;
-    *)    printf ' %b %b[ ]%b %s %s %s %s %s  %s\n' "$point" "$DIM" "$RESET" "$mark" "$FIT" "$items" "$size" "$frees" "$detail" ;;
-  esac
+  picker_box "$state"
+  if [ "$state" = skip ]; then
+    printf ' %b %b %s %b%s %s %s %s%b  %s%b\n' "$point" "$BOX" "$mark" "$STRIKE" "$FIT" "$items" "$size" "$frees" "$UNSTRIKE" "$detail" "$RESET"
+  else
+    printf ' %b %b %s %s %s %s %s  %s\n' "$point" "$BOX" "$mark" "$FIT" "$items" "$size" "$frees" "$detail"
+  fi
 }
 
 # One line per disk: what the ticked rows free on it. Never a combined total.
@@ -1202,7 +1215,7 @@ parse_args() {
       --docker) KINDS="${KINDS}ctr img " ;;
       --plan) PLAN_ONLY=true ;;
       -h|--help)
-        sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
       *)
         case "$1" in -*) echo "space: unknown option: $1" >&2; exit 64 ;; esac
@@ -1235,6 +1248,8 @@ scan() {
 
 main() {
   parse_args "$@"
+  # TODO(claude): undecided: what counts as having a terminal. Both stdin
+  # (keys) and stdout (the picker) must be one for now.
   if [ "$PLAN_ONLY" = false ] && { ! [ -t 0 ] || ! [ -t 1 ]; }; then
     echo "space: no terminal to pick from; use --plan to print the list" >&2
     exit 64

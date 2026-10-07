@@ -11,6 +11,8 @@
 # Written from Docker Desktop's documented layout, not run on a Mac when it was
 # written.
 
+# TODO(claude): undecided: where docker's rows go when Docker.raw is not at
+# its usual place. The filesystem holding HOME for now, which is a guess.
 space_docker_where() {
   raw="$HOME/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"
   if [ -e "$raw" ]; then printf '%s\n' "$raw"; else printf '%s\n' "$HOME"; fi

@@ -20,6 +20,10 @@ NL='
 # relative to its own path, and a case that sources the command runs with $0
 # set to the case, where that path does not lead to the library. The path
 # below is for the linter, which reads it from the case's directory.
+#
+# TODO(claude): undecided: where the picker library lives. Its own file in
+# home/common/lib, found by the cases through this line; the alternative is a
+# section of git-common.sh, which every case already sources.
 # shellcheck source=../../home/common/lib/picker.sh
 . "$REPO/home/common/lib/picker.sh"
 

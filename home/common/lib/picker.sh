@@ -204,6 +204,19 @@ picker_close_current() {
 
 # ── the frame ───────────────────────────────────────────────────────────────
 
+# A line's box as BOX: [x] green, [ ] dim, [~] for a group with some of it
+# ticked, [-] dim for what cannot be ticked. The dim of [-] is left open, for
+# the rest of a protected line; the caller resets it.
+picker_box() {
+  case "$1" in
+    on)   BOX="${GREEN}[x]${RESET}" ;;
+    some) BOX='[~]' ;;
+    skip) BOX="${DIM}[-]" ;;
+    *)    BOX="${DIM}[ ]${RESET}" ;;
+  esac
+  return 0
+}
+
 # Leaves height and width set, for picker_line to use.
 picker_draw() {
   size=$(stty size 2>/dev/null) || size='24 80'

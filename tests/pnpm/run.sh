@@ -39,7 +39,11 @@ verdict() { # <exit status> <line>
   printf 'pnpm %s: %s\n' "$VERSION" "$2"
   exit "$1"
 }
+# ls rather than stat, whose flags differ between GNU and BSD. The paths are
+# the store's and the test's own, with nothing unusual in their names.
+# shellcheck disable=SC2012
 links() { ls -ld "$1" | awk '{print $2}'; }
+# shellcheck disable=SC2012
 inode() { ls -id "$1" | awk '{print $1}'; }
 
 # Each package's files hold content unique to it, so no store file is shared
