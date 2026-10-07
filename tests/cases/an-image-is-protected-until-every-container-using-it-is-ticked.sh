@@ -21,6 +21,9 @@ guard_path
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
 
+# derive keeps each row's figures in variables named after it.
+figure() { eval "printf '%s' \"\$$1\""; }
+
 KINDS=' img ctr '
 DOCKER_PLACE=own
 DOCKER_IMAGES_KIB=999
@@ -45,14 +48,14 @@ PATHT="r1${TAB}alpine:3${NL}r2${TAB}acme/web:1${NL}r2${TAB}acme/db:1${NL}r3${TAB
 derive
 has r1 "$BLOCKED" || fail "alpine should be protected while its container stays"
 has r2 "$BLOCKED" && fail "acme should be tickable with one of its two images free"
-assert_eq "$D_r1" 'in use by a container'
-assert_eq "$D_r2" '1 of 2 in use by a container'
+assert_eq "$(figure D_r1)" 'in use by a container'
+assert_eq "$(figure D_r2)" '1 of 2 in use by a container'
 
 # acme ticked: only the free image counts, low its unique, high plus shared.
 SELECTED=' r2 '
 derive
-assert_eq "$L_r2" 100
-assert_eq "$H_r2" 140
+assert_eq "$(figure L_r2)" 100
+assert_eq "$(figure H_r2)" 140
 build_removal
 assert_eq "$(printf '%s' "$REMOVAL" | cut -f3)" 'acme/db:1'
 
@@ -60,8 +63,8 @@ assert_eq "$(printf '%s' "$REMOVAL" | cut -f3)" 'acme/db:1'
 # containers.
 SELECTED=' r2 r4 '
 derive
-assert_eq "$L_r2" 300
-assert_eq "$H_r2" 360
+assert_eq "$(figure L_r2)" 300
+assert_eq "$(figure H_r2)" 360
 build_removal
 assert_eq "$(printf '%s' "$REMOVAL" | cut -f1,3 | tr "$TAB$NL" ': ')" 'rmc:c4 rmi:acme/web:1 rmi:acme/db:1 '
 
@@ -73,5 +76,5 @@ has r1 "$BLOCKED" && fail "alpine should be free once its container is ticked"
 picker_toggle_group gsdimg
 derive
 has r1 "$SELECTED" || fail "the images group tick should take alpine now"
-assert_eq "$L_r1" 100
-assert_eq "$H_r1" 110
+assert_eq "$(figure L_r1)" 100
+assert_eq "$(figure H_r1)" 110
