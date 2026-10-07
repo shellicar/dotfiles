@@ -21,9 +21,9 @@ mkdir -p "$HOME"
 # shellcheck source=../../home/common/lib/git-common.sh
 . "$REPO/home/common/lib/git-common.sh"
 # shellcheck source=../../home/linux/lib/space-os.sh
-. "$REPO/home/linux/lib/space-os.sh"
+. "$(os_lib space-os.sh)"
 # shellcheck source=../../home/linux/lib/space-disk.sh
-. "$REPO/home/linux/lib/space-disk.sh"
+. "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
 

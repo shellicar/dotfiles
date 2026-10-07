@@ -23,9 +23,9 @@ mkdir -p "$HOME"
 # shellcheck source=../../home/common/lib/git-common.sh
 . "$REPO/home/common/lib/git-common.sh"
 # shellcheck source=../../home/linux/lib/space-os.sh
-. "$REPO/home/linux/lib/space-os.sh"
+. "$(os_lib space-os.sh)"
 # shellcheck source=../../home/linux/lib/space-disk.sh
-. "$REPO/home/linux/lib/space-disk.sh"
+. "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
 
@@ -39,7 +39,11 @@ sleep 60 > /dev/null 2>&1 &
 DEAD=$!
 kill "$DEAD"
 wait "$DEAD" 2> /dev/null
-DEAD_START=1
+# A start in this OS's form that is not the live child's: its last four
+# digits changed (ticks on Linux, the year on macOS).
+OTHER_START=$(printf '%s' "$START" | sed 's/[0-9][0-9][0-9][0-9]$/1999/')
+[ "$OTHER_START" != "$START" ] || OTHER_START=$(printf '%s' "$START" | sed 's/[0-9][0-9][0-9][0-9]$/2001/')
+DEAD_START=$OTHER_START
 
 WT=agent-a1b2c3
 
@@ -56,7 +60,7 @@ for kind in agent session; do
   detail "locked: claude $kind $WT (pid $LIVE start $START)"
   assert_eq "$DETAIL" 'locked, session running'
 done
-detail "locked: claude agent $WT (pid $LIVE start $((START + 1)))"
+detail "locked: claude agent $WT (pid $LIVE start $OTHER_START)"
 assert_eq "$DETAIL" 'locked, session ended'
 detail "locked: claude agent $WT (pid $DEAD start $DEAD_START)"
 assert_eq "$DETAIL" 'locked, session ended'

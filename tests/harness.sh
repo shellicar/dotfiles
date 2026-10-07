@@ -27,6 +27,12 @@ NL='
 # shellcheck source=../../home/common/lib/picker.sh
 . "$REPO/home/common/lib/picker.sh"
 
+# The path of a per-OS library for the OS running the cases, picked the way
+# install.sh picks it, so a case tests the file this machine would use.
+# shellcheck source=../../resolve-os.sh
+. "$REPO/resolve-os.sh"
+os_lib() { printf '%s/home/%s/lib/%s\n' "$REPO" "$(resolve_os "$(sh "$REPO/get-os.sh")")" "$1"; }
+
 CASE_NAME=''
 describe() { CASE_NAME=$1; }
 
