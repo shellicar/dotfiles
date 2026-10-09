@@ -168,7 +168,10 @@ shellcheck findings: mostly `local` (not POSIX, used throughout on purpose) and
 unquoted expansions that are meant to split. Every one of those classes has a
 counterpart on main, so none of them is new. The exit status therefore cannot
 tell you a test failed. The suite prints its own verdict instead, `tests: N
-passed` or `tests: N of M FAILED`, and that line is what to read. The bar for a
+passed` or `tests: N of M FAILED`, and that line is what to read. A case that
+cannot run on the machine (one needing a tmpfs on macOS, say) is named on a
+`SKIP` line with why, and the verdict becomes `tests: N passed, M skipped`, where
+N counts only the cases that ran. The bar for a
 change is no new finding *class*, not a clean exit, which is why the count is
 not written down here: it moves with every line added and the classes do not.
 
