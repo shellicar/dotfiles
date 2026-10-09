@@ -52,7 +52,8 @@ not supported. Nothing here has to make zsh work on Linux or bash work on macOS.
   `git-common.sh` holds every decision the git commands make: which branches are
   merged, what a detached worktree is, how to bring the trunk in, so a command
   in `bin/` is argument parsing and a call to `main`. `yubikeys.sh` holds the
-  three serials.
+  three serials. `picker.sh` is the interactive picker that git-refresh and
+  `space` share (the terminal, keys, drawing and ticks).
 - `tests/` — behavioural tests for the above. No repository is built: `git` is a
   shell function backed by a fake commit graph, so a case states a situation
   directly instead of committing its way to one.
@@ -197,6 +198,10 @@ Files share, so it never contacts Azure. It covers how a resync treats files
 that differ on the two sides, and `keep-local` / `keep-remote`. Run it after
 changing `azure-files-sync` or `home/common/lib/azure-files-sync.sh`. A missing
 rclone exits 64; it never skips.
+
+`tests/pnpm/run.sh` checks what `pnpm store prune` removes, which `space`'s pnpm
+figure relies on. It is not part of `./test.sh`; it needs pnpm, uses its own
+temporary store and no network. Run it after changing how `space` handles pnpm.
 
 A case in `tests/cases/` builds no repository. It sources the library, replaces
 `git` with a shell function backed by a fake commit graph, and asserts on what
