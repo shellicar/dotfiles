@@ -248,6 +248,9 @@ add_path() { PATHT="$PATHT$1$TAB$2$NL"; }
 add_note() { NOTES="$NOTES$1$TAB$(one_line "$2")$NL"; }
 # A row for something found but not offered: its group says why, its detail
 # says what is known.
+# TODO(claude): undecided: what is found and not offered is a protected row
+# under "Not offered", in one of three groups by why, with no SIZE, as it is
+# not measured.
 add_skip() { add_row skip "$1" "$2" 1 0 0 "$(one_line "$3")" yes off; }
 row_paths() { printf '%s' "$PATHT" | LC_ALL=C awk -F"$TAB" -v id="$1" '$1 == id { print substr($0, length(id) + 2) }'; }
 
@@ -523,6 +526,8 @@ scan_caches() {
       [ -n "$rc" ] || add_note cache 'rclone config paths named no cache folder, so none here is protected as azure-files-sync state'
     else
       err=$(one_line "$(cat "$SPACE_TMP/rclone.err")")
+      # TODO(claude): undecided: when rclone cannot say, no folder is protected
+      # for it and the note says so; protecting one named rclone would be a guess.
       add_note cache "rclone config paths failed (${err:-it printed nothing}), so no folder here is protected as azure-files-sync state"
     fi
   fi
@@ -656,6 +661,8 @@ EOF
           exited|created|dead)
             if wanted ctr; then
               kib=$(docker_kib "${size%% *}")
+              # TODO(claude): undecided: the detail is docker's own Status text
+              # ("Exited (0) 3 days ago"), not a worked-out idle time.
               add_row ctr ctr "$cname" 1 "$kib" "$kib" "$status" no off
               add_path "$RID" "$cid"
               row=$RID
@@ -909,6 +916,9 @@ place_rows() {
 $(printf '%s\n' "$placed" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" '$1 == "S" { print $2, $3, $4 }')
 EOF
 
+  # TODO(claude): undecided: when docker gave no answer, the header is the
+  # disk's name as far as it is known without docker (WSL: its file and drive;
+  # otherwise just "Docker"), and the section has no frees line.
   # Docker's own section, whenever docker was asked for: a disk the OS file
   # names, a disk nobody could find (headed only with Docker's own total), or
   # docker not offered or not answering (headed with what is known about its
@@ -1000,6 +1010,8 @@ EOF
 }
 
 # The note lines of a group or section, for ROWS.
+# TODO(claude): undecided: notes show under their group whether it is open
+# or closed.
 note_lines() {
   NLINES=''
   n=0
@@ -1086,6 +1098,8 @@ EOF
       all=yes
       for r in $irows; do picker_ticked "$r" || { all=no; break; }; done
       [ "$all" = yes ] || continue
+      # TODO(claude): undecided: an image shared between rows counts under the
+      # first of them, rather than split between them.
       first=${irows# }; first=${first%% *}
       eval "L_$first=\$((L_$first + uniq)) H_$first=\$((H_$first + uniq + shared))"
     done <<EOF
@@ -1244,6 +1258,8 @@ EOF
 # most of its images are held. So the widths are taken with every group open,
 # once with nothing ticked and once with every row ticked, then the real ticks
 # and opened groups are put back.
+# TODO(claude): undecided: taking the widths from two states, nothing ticked
+# and everything ticked, rather than working out every possible line.
 column_widths() {
   saved_sel=$SELECTED saved_open=$OPENED
   derive
@@ -1517,6 +1533,8 @@ EOF
 
 # What came of the run: every count, then every item that failed or was
 # skipped, again.
+# TODO(claude): undecided: the summary's form. Counts on one line, then every
+# failed and skipped item again, and a line saying pnpm store prune ran.
 say_summary() {
   printf '\n%bremoved %s, failed %s, skipped %s%b\n' "$BOLD" "$REMOVED" "$FAILED_N" "$SKIPPED_N" "$RESET"
   [ -n "$PRUNE" ] && printf '%s\n' "$PRUNE"
