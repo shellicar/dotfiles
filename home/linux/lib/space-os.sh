@@ -27,22 +27,24 @@ SPACE_START_RE='[0-9]+'
 
 # Every file under the paths read from stdin, one per line, that has more than
 # one hard link, one per line: the path it was found under (as given),
-# device:inode, link count, KiB used.
+# device:inode, link count, KiB used. What it could not read is left unsaid:
+# du is asked about the same paths and says it.
 space_links() {
   tr '\n' '\0' | xargs -0 sh -c 'find "$@" -type f -links +1 -printf "%H\t%D:%i\t%n\t%k\n" 2>/dev/null' find
   return 0
 }
 
 # KiB used under each path read from stdin, one per line, counting every hard
-# link: "KiB<tab>path".
+# link: "KiB<tab>path". What du could not read it says on stderr.
 space_sizes() {
-  tr '\n' '\0' | xargs -0 du -skl 2>/dev/null
+  tr '\n' '\0' | xargs -0 du -skl
   return 0
 }
 
-# KiB used by the files under the path that have no other hard link.
+# KiB used by the files under the path that have no other hard link. What find
+# could not read it says on stderr.
 space_single_kib() {
-  find "$1" -type f -links 1 -printf '%k\n' 2>/dev/null | LC_ALL=C awk '{ t += $1 } END { print t + 0 }'
+  find "$1" -type f -links 1 -printf '%k\n' | LC_ALL=C awk '{ t += $1 } END { print t + 0 }'
 }
 
 # The device number of the filesystem holding each path read from stdin, one

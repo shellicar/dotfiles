@@ -28,6 +28,7 @@ mkdir -p "$HOME"
 . "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+SPACE_TMP=$WORK
 
 sleep 60 > /dev/null 2>&1 &
 LIVE=$!

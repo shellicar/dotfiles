@@ -5,7 +5,7 @@ REPO=$(cd "$TESTS/.." && pwd)
 # shellcheck source=../harness.sh
 . "$TESTS/harness.sh"
 
-describe "Rust build folders and node_modules are listed one row per checkout, a linked worktree named after its repository and itself, and a folder outside any checkout not at all"
+describe "Rust build folders and node_modules are offered one row per checkout, a linked worktree named after its repository and itself, and a folder outside any checkout is listed as not offered, with why"
 
 # Installed tools carry node_modules of their own, outside any checkout, and
 # deleting those breaks the tool. git says which checkout a folder is in, and
@@ -22,6 +22,7 @@ mkdir -p "$HOME"
 . "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+SPACE_TMP=$WORK
 
 WORK=$(cd "$WORK" && pwd -P)
 SCAN_DIR=$WORK/scan
@@ -65,9 +66,13 @@ rows=$(printf '%s' "$ROWT" | cut -f2,3,5,6,9,10,12 | sort)
 expected=$(printf '%s\n' \
   "nm${TAB}nmmain${TAB}tower${TAB}2${TAB}-${TAB}no${TAB}-" \
   "nm${TAB}nmwt${TAB}tower  agent-one${TAB}2${TAB}-${TAB}no${TAB}$S/tower--agent-one" \
-  "rust${TAB}rustmain${TAB}tower${TAB}1${TAB}-${TAB}no${TAB}-" | sort)
+  "rust${TAB}rustmain${TAB}tower${TAB}1${TAB}-${TAB}no${TAB}-" \
+  "skip${TAB}skipgit${TAB}$S/broken/node_modules${TAB}1${TAB}git: fatal: not a git repository${TAB}yes${TAB}-" \
+  "skip${TAB}skipgit${TAB}$S/loose/node_modules${TAB}1${TAB}no .git in it or in any folder above it${TAB}yes${TAB}-" | sort)
 assert_eq "$rows" "$expected"
 
+# Outside a checkout they are listed, protected, with what git said, and
+# nothing of them is ever removed.
 assert_not_contains "$PATHT" "$S/broken/"
 assert_not_contains "$PATHT" "$S/loose/"
 assert_contains "$PATHT" "$S/tower--agent-one/packages/ui/node_modules"

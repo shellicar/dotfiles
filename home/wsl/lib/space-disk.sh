@@ -21,7 +21,8 @@ space_win_env() {
 space_docker_where() { printf 'own\n'; }
 
 # Docker Desktop puts its disk in disk\docker_data.vhdx under CustomWslDistroDir
-# when that is set, and under its default folder on C: when it is not.
+# when that is set, and under its default folder on C: when it is not. Given
+# Docker's total in KiB; with none, the header says nothing about use.
 space_docker_label() {
   label='Docker disk'
   appdata=$(space_win_env APPDATA)
@@ -37,7 +38,7 @@ space_docker_label() {
       fi
       ;;
   esac
-  printf '%s · %s used\n' "$label" "$(human "$1")"
+  if [ -n "${1:-}" ]; then printf '%s · %s used\n' "$label" "$(human "$1")"; else printf '%s\n' "$label"; fi
 }
 
 # The distro's own disk is the ext4.vhdx under its BasePath in the registry.

@@ -22,6 +22,7 @@ mkdir -p "$HOME"
 . "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+SPACE_TMP=$WORK
 
 WORK=$(cd "$WORK" && pwd -P)
 SCAN_DIR=$WORK

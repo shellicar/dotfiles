@@ -27,7 +27,8 @@ SPACE_START_RE='[A-Z][a-z][a-z] [A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9
 
 # Every file under the paths read from stdin, one per line, that has more than
 # one hard link, one per line: the path it was found under (as given),
-# device:inode, link count, KiB used. BSD find cannot name the path a file was
+# device:inode, link count, KiB used. What it could not read is left unsaid:
+# du is asked about the same paths and says it. BSD find cannot name the path a file was
 # found under, so each path gets its own find. stat's %b is in 512-byte blocks.
 space_links() {
   while IFS= read -r p; do
@@ -39,15 +40,16 @@ space_links() {
 }
 
 # KiB used under each path read from stdin, one per line, counting every hard
-# link: "KiB<tab>path".
+# link: "KiB<tab>path". What du could not read it says on stderr.
 space_sizes() {
-  tr '\n' '\0' | xargs -0 du -skl 2>/dev/null
+  tr '\n' '\0' | xargs -0 du -skl
   return 0
 }
 
-# KiB used by the files under the path that have no other hard link.
+# KiB used by the files under the path that have no other hard link. What find
+# could not read it says on stderr.
 space_single_kib() {
-  find "$1" -type f -links 1 -exec stat -f '%b' {} + 2>/dev/null | LC_ALL=C awk '{ t += $1 } END { printf "%d\n", t / 2 }'
+  find "$1" -type f -links 1 -exec stat -f '%b' {} + | LC_ALL=C awk '{ t += $1 } END { printf "%d\n", t / 2 }'
 }
 
 # The device number of the filesystem holding each path read from stdin, one

@@ -26,6 +26,17 @@
 #
 # Without a terminal it refuses unless --plan is given.
 #
+# SAY WHAT IS KNOWN, NOT WHAT IS NOT, AND DROP NOTHING. Every line states what
+# space measured, read or was told, in those terms: "`docker` command not
+# found", not "docker is not installed". What is not known is left out or
+# shown as a range, never guessed. Whatever cannot be listed, measured, read
+# or done stays on the list with what is known about it: folders outside a
+# checkout or that could not be read are rows that cannot be ticked, under "Not
+# offered"; what a group could not find out is a note under it; what docker
+# said when it gave no answer is in its section; and the summary after a run
+# names every item that failed or was skipped. Nothing is reported only on
+# stderr, where it scrolls away.
+#
 # PICKING IS THE APPLY. There is no --apply: confirming the selection with r is
 # what acts, and the 5-second wait after it is the chance to take it back.
 #
@@ -39,17 +50,18 @@
 #
 # DOCKER IS MEASURED BY DOCKER. Images share layers, so adding up image sizes
 # counts a shared layer once per image. The images group's SIZE is Docker's
-# own total, and an image's FREES runs from its unique size to that plus its
-# shared size.
+# own total; a namespace row's SIZE runs from what only its images hold to
+# their full sizes; and an image's FREES runs from its unique size to that plus
+# its shared size. An image tagged in several namespaces frees space only when
+# every one of its tags is ticked.
 #
 # EACH DISK IS ITS OWN TOTAL. Rows sit under the disk they free space on, and
 # no figure adds two disks together. A memory-backed filesystem is labelled as
 # memory. Where docker's data lives is per OS (lib/space-disk.sh): its own disk
 # on WSL, the main disk on macOS, and not supported on plain Linux, where docker
-# is refused rather than placed on a guessed disk. When an OS that supports
-# docker cannot find its disk, the docker rows get a section of their own headed
-# only with Docker's total, and when docker cannot be reached its section says
-# why in place of its rows.
+# is refused rather than placed on a guessed disk. The Docker section is always
+# shown: headed with what is known about its disk, and saying why when docker
+# is not supported or gave no answer.
 #
 # `/tmp` is deliberately not scanned. If it is ever added: `/tmp` holds the
 # sockets of running programs (Claude Code's `claude-http-*.sock` and
@@ -57,18 +69,20 @@
 # never list one as something to delete.
 #
 # The cache folder can hold sockets too, which is one reason only the folders
-# directly inside it are listed.
+# directly inside it are listed; a note under the caches group counts the rest.
 #
-# ONLY INSIDE A GIT CHECKOUT. A Rust build folder or node_modules is listed only
-# when git says it is inside a checkout, which keeps out installed tools that
-# carry node_modules of their own. A target folder counts only when the folder
-# beside it has a Cargo.toml and it holds cargo's CACHEDIR.TAG.
+# ONLY INSIDE A GIT CHECKOUT. A Rust build folder or node_modules is offered
+# only when git says it is inside a checkout, which keeps out installed tools
+# that carry node_modules of their own; the others are listed as not offered. A
+# target folder is a Rust build folder only when the folder beside it has a
+# Cargo.toml and it holds cargo's CACHEDIR.TAG.
 #
 # PROTECTED ROWS cannot be ticked, and ticking their group skips them: anything
 # in a locked worktree, rclone's cache folder (azure-files-sync keeps its state
 # there), and an image a container still uses unless that container is ticked
-# too. A worktree's lock is checked again just before deleting, and a Rust
-# build folder's tag too.
+# too. A worktree's lock is found by comparing physical paths, so one reached
+# through a symlink is still seen, and is checked again just before deleting,
+# as is a Rust build folder's tag.
 #
 # THE ORDER OF REMOVAL is containers, images, node_modules, Rust build folders,
 # caches, then pnpm store prune: containers before the images they hold,
@@ -126,6 +140,11 @@ human() {
   }'
 }
 
+# A low and a high in KiB as one figure, or a range when they differ.
+range_text() {
+  if [ "$1" = "$2" ]; then human "$1"; else printf '%s%s%s' "$(human "$1")" "$EN_DASH" "$(human "$2")"; fi
+}
+
 # Docker prints base-1000 sizes (kB/MB/GB, as units.HumanSize does); du -k is
 # base-1024 KiB. Converting through bytes keeps the docker rows comparable with
 # the du rows instead of 7% adrift.
@@ -143,6 +162,12 @@ docker_kib() {
 # shellcheck disable=SC2088  # the tilde is output, not a path to be expanded
 tilde() { case "$1" in "$HOME") printf '~' ;; "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
 
+# A count and its noun, one or many.
+counted() { if [ "$1" -eq 1 ]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }
+
+# A message's lines as one line, for a detail or a note.
+one_line() { printf '%s' "$1" | tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//'; }
+
 # One line on stderr, rewritten in place, while the scan runs.
 #
 # Shown only when stderr is a terminal, since rewriting in place needs one.
@@ -155,6 +180,13 @@ pad_left() {
   n=${#PAD}
   case "$PAD" in *"$EN_DASH"*) n=$((n - DASH_EXTRA)) ;; esac
   while [ "$n" -lt "$2" ]; do PAD=" $PAD"; n=$((n + 1)); done
+  return 0
+}
+
+# The width a figure takes on screen, counting the en dash as one column.
+text_width() {
+  TW=${#1}
+  case "$1" in *"$EN_DASH"*) TW=$((TW - DASH_EXTRA)) ;; esac
   return 0
 }
 
@@ -174,26 +206,38 @@ fit() {
 #
 # ROWT, one line per row, tab separated:
 #   id kind group section name items size own detail protected default checkout
-# kind is rust, nm, pnpm, cache, img or ctr. group is the kind, with
-# rust and nm split into ...wt (in a linked worktree) and ...main. own is what
-# deleting the row alone frees, in KiB. checkout is the worktree's top folder
-# for a row in a linked worktree, else '-'.
+# kind is rust, nm, pnpm, cache, img, ctr, or skip for what is listed but not
+# offered. group is the kind, with rust and nm split into ...wt (in a linked
+# worktree) and ...main, and skip split by why. own is what deleting the row
+# alone frees, in KiB. checkout is the worktree's top folder for a row in a
+# linked worktree, else '-'.
 #
 # PATHT, one line per thing a row deletes: id, then a path, an image reference
-# or a container id.
+# or a container id. Rows that are not offered have none.
 #
-# IMGT, one line per image: reference, image id, unique KiB, shared KiB, row.
-# CTRIMG, one line per container: container id, image id, row ('-' when it is
-# running and so not offered).
+# IMGT, one line per image reference: reference, image id, unique KiB, shared
+# KiB, row. CTRIMG, one line per container: container id, image id, row ('-'
+# when it is not stopped and so not offered).
 # SIGT, one line per set of rows that only frees a set of files together:
 #   ' <id> <id> ', KiB, yes when the pnpm row is one of them.
+# NOTES, one line per thing a group or section has to say beyond its rows:
+#   group (rust, nm, pnpm, cache, img, ctr, or docker for the Docker section),
+#   then the text.
 ROWT=''
 PATHT=''
 IMGT=''
 CTRIMG=''
 SIGT=''
-NEXT_ID=0
 NOTES=''
+NEXT_ID=0
+
+# A scratch folder for what commands print on stderr, which becomes part of the
+# list. scan removes it before the picker opens.
+SPACE_TMP=''
+need_tmp() {
+  [ -n "$SPACE_TMP" ] && [ -d "$SPACE_TMP" ] && return 0
+  SPACE_TMP=$(mktemp -d) || { echo "space: could not make a scratch folder with mktemp -d" >&2; exit 1; }
+}
 
 add_row() {
   NEXT_ID=$((NEXT_ID + 1))
@@ -201,7 +245,38 @@ add_row() {
   ROWT="$ROWT$RID$TAB$1$TAB$2$TAB-$TAB$3$TAB$4$TAB$5$TAB$6$TAB${7:--}$TAB$8$TAB$9$TAB${10:--}$NL"
 }
 add_path() { PATHT="$PATHT$1$TAB$2$NL"; }
+add_note() { NOTES="$NOTES$1$TAB$(one_line "$2")$NL"; }
+# A row for something found but not offered: its group says why, its detail
+# says what is known.
+add_skip() { add_row skip "$1" "$2" 1 0 0 "$(one_line "$3")" yes off; }
 row_paths() { printf '%s' "$PATHT" | LC_ALL=C awk -F"$TAB" -v id="$1" '$1 == id { print substr($0, length(id) + 2) }'; }
+
+# A name that holds a tab or a newline cannot go in a table; shown with them
+# written out.
+shown_name() { printf '%s' "$1" | awk 'BEGIN { ORS = "" } { if (NR > 1) printf "\\n"; gsub(/\t/, "\\t"); print }'; }
+
+# The paths named in find's or du's complaints, each with what was said:
+#   find: '/x/y': Permission denied    (GNU)
+#   du: cannot read directory '/x/y': Permission denied
+#   find: /x/y: Permission denied      (BSD)
+# In a UTF-8 locale GNU tools quote with ‘ and ’ instead, which are read the
+# same way.
+complaints() {
+  sed "s/‘/'/g; s/’/'/g" | LC_ALL=C awk -v q="'" '
+    {
+      line = $0; sub(/^[a-z]+: /, "", line)
+      a = index(line, q); rest = substr(line, a + 1); b = index(rest, q)
+      if (a > 0 && b > 0) {
+        while ((c = index(substr(rest, b + 1), q)) > 0) b += c
+        path = substr(rest, 1, b - 1); msg = substr(rest, b + 1)
+      } else if (match(line, /: [^:]*$/)) {
+        path = substr(line, 1, RSTART - 1); msg = substr(line, RSTART)
+      } else next
+      sub(/^: */, "", msg)
+      if (msg == "") msg = line
+      print path "\t" msg
+    }'
+}
 
 # ── git checkouts and their locks ───────────────────────────────────────────
 
@@ -219,41 +294,84 @@ nearest_git() {
   return 0
 }
 
+# A linked worktree's lock, as LOCK ("locked", "locked: <reason>" or empty), or
+# LOCK_ERR when it could not be found out. git lists the worktree by the path
+# it was made with, which a symlink can make differ from the path rev-parse
+# gives, so the listed path whose physical path is this worktree's is the one
+# asked about. A lock file in the worktree's git folder that the listing does
+# not show still counts.
+lock_of() {
+  need_tmp
+  LOCK=''; LOCK_ERR=''
+  top=$1 gdir=$2
+  listing=$(cd "$top" 2>/dev/null && git worktree list --porcelain 2>"$SPACE_TMP/wt.err") || {
+    err=$(one_line "$(cat "$SPACE_TMP/wt.err" 2>/dev/null)")
+    LOCK_ERR="git worktree list failed: ${err:-it printed nothing}"
+    return 0
+  }
+  listed=''
+  while IFS= read -r l; do
+    case "$l" in
+      'worktree '*)
+        p=${l#worktree }
+        [ "$p" = "$top" ] && { listed=$p; break; }
+        phys=$(cd "$p" 2>/dev/null && pwd -P) && [ "$phys" = "$top" ] && { listed=$p; break; }
+        ;;
+    esac
+  done <<EOF
+$listing
+EOF
+  [ -n "$listed" ] && LOCK=$(cd "$top" && worktree_lock_reason "$listed")
+  if [ -z "$LOCK" ] && [ -f "$gdir/locked" ]; then
+    r=$(cat "$gdir/locked" 2>/dev/null)
+    if [ -n "$r" ]; then LOCK="locked: $(one_line "$r")"; else LOCK=locked; fi
+  fi
+  return 0
+}
+
 # Asked of git once per checkout, and kept in CHECKOUTS:
-#   candidate, type (main, wt or none), top, repository, worktree name, detail
+#   candidate, type (main, wt or none), top, repository, worktree name, git
+#   folder, detail. For "none" the detail says why.
 CHECKOUTS=$NL
 checkout_info() {
+  need_tmp
   case "$CHECKOUTS" in
     *"$NL$1$TAB"*)
       line=${CHECKOUTS#*"$NL$1$TAB"}; line=${line%%"$NL"*}
-      IFS="$TAB" read -r CO_TYPE CO_TOP CO_REPO CO_WT CO_DETAIL <<EOF
+      IFS="$TAB" read -r CO_TYPE CO_TOP CO_REPO CO_WT CO_GDIR CO_DETAIL <<EOF
 $line
 EOF
       return 0 ;;
   esac
-  CO_TYPE=none; CO_TOP=-; CO_REPO=-; CO_WT=-; CO_DETAIL=-
-  out=$(git -C "$1" rev-parse --show-toplevel --git-dir --git-common-dir 2>/dev/null)
-  if [ -n "$out" ]; then
+  CO_TYPE=none; CO_TOP=-; CO_REPO=-; CO_WT=-; CO_GDIR=-; CO_DETAIL=-
+  if out=$(git -C "$1" rev-parse --show-toplevel --git-dir --git-common-dir 2>"$SPACE_TMP/git.err") && [ -n "$out" ]; then
     { IFS= read -r top; IFS= read -r gdir; IFS= read -r cdir; } <<EOF
 $out
 EOF
     case "$gdir" in /*) ;; *) gdir="$1/$gdir" ;; esac
     case "$cdir" in /*) ;; *) cdir="$1/$cdir" ;; esac
-    gdir=$(cd "$gdir" 2>/dev/null && pwd -P) || gdir=''
-    cdir=$(cd "$cdir" 2>/dev/null && pwd -P) || cdir=''
-    if [ -n "$top" ] && [ -n "$gdir" ]; then
-      CO_TOP=$top
-      if [ "$gdir" = "$cdir" ]; then
+    pg=$(cd "$gdir" 2>/dev/null && pwd -P) || pg=''
+    pc=$(cd "$cdir" 2>/dev/null && pwd -P) || pc=''
+    if [ -z "$top" ] || [ -z "$pg" ]; then
+      CO_DETAIL="git named $gdir as its git folder, which could not be opened"
+    else
+      CO_TOP=$top; CO_GDIR=$pg
+      if [ "$pg" = "$pc" ]; then
         CO_TYPE=main; CO_REPO=$top
       else
-        CO_TYPE=wt; CO_WT=${gdir##*/}
-        CO_REPO=${cdir%/.git}
-        reason=$(cd "$top" 2>/dev/null && worktree_lock_reason "$top")
-        [ -n "$reason" ] && CO_DETAIL=$(lock_detail "$reason" "$CO_WT")
+        CO_TYPE=wt; CO_WT=${pg##*/}
+        CO_REPO=${pc%/.git}
+        lock_of "$top" "$pg"
+        if [ -n "$LOCK_ERR" ]; then CO_DETAIL="lock not known, $LOCK_ERR"
+        elif [ -n "$LOCK" ]; then CO_DETAIL=$(lock_detail "$LOCK" "$CO_WT")
+        fi
       fi
     fi
+  else
+    err=$(one_line "$(cat "$SPACE_TMP/git.err" 2>/dev/null)")
+    CO_DETAIL="git: ${err:-said nothing about it}"
   fi
-  CHECKOUTS="$CHECKOUTS$1$TAB$CO_TYPE$TAB$CO_TOP$TAB$CO_REPO$TAB$CO_WT$TAB$CO_DETAIL$NL"
+  CHECKOUTS="$CHECKOUTS$1$TAB$CO_TYPE$TAB$CO_TOP$TAB$CO_REPO$TAB$CO_WT$TAB$CO_GDIR$TAB$CO_DETAIL$NL"
   return 0
 }
 
@@ -319,7 +437,18 @@ checkout_name() {
   printf '%s' "$nm"
 }
 
+# What find could not read becomes a row that is not offered.
+skip_unreadable() {
+  while IFS="$TAB" read -r p msg; do
+    [ -n "$p" ] || continue
+    add_skip skipread "$(tilde "$(shown_name "$p")")" "$msg"
+  done <<EOF
+$(complaints < "$1")
+EOF
+}
+
 scan_builds() {
+  need_tmp
   want_rust=no; want_nm=no
   wanted rust && want_rust=yes
   wanted nm && want_nm=yes
@@ -327,31 +456,48 @@ scan_builds() {
   progress "scanning $(tilde "$SCAN_DIR") for Rust build folders and node_modules ..."
   # kind, checkout candidate, path; one line per folder found.
   found=''
+  listing=$(find "$SCAN_DIR" -name .git -prune -o -type d \( -name node_modules -o -name target \) -prune -print 2>"$SPACE_TMP/find.err")
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    case "$p" in *"$TAB"*) continue ;; esac
     case "${p##*/}" in
       target) [ "$want_rust" = yes ] && is_cargo_target "$p" || continue; kind=rust ;;
       *) [ "$want_nm" = yes ] || continue; kind='nm' ;;
     esac
+    case "$p" in
+      *"$TAB"*) add_skip skipname "$(tilde "$(shown_name "$p")")" 'its name holds a tab, which space cannot keep in its lists'; continue ;;
+    esac
+    # find prints one path per line, so a name holding a newline comes out as
+    # two lines that are not paths.
+    [ -e "$p" ] || { add_skip skipname "$(tilde "$p")" 'find printed this, but nothing is there; a name holding a newline would print so'; continue; }
     nearest_git "${p%/*}"
-    [ -n "$TOPDIR" ] || continue
+    if [ -z "$TOPDIR" ]; then
+      add_skip skipgit "$(tilde "$p")" 'no .git in it or in any folder above it'
+      continue
+    fi
     found="$found$kind$TAB$TOPDIR$TAB$p$NL"
   done <<EOF
-$(find "$SCAN_DIR" -name .git -prune -o -type d \( -name node_modules -o -name target \) -prune -print 2>/dev/null)
+$listing
 EOF
+  skip_unreadable "$SPACE_TMP/find.err"
   progress 'asking git which checkout each folder is in ...'
   # One row per kind and checkout, in the order the checkouts were found.
   groups=$(printf '%s' "$found" | LC_ALL=C awk -F"$TAB" '!seen[$1 FS $2]++ { print $1 FS $2 }')
   while IFS="$TAB" read -r kind cand; do
     [ -n "$kind" ] || continue
     checkout_info "$cand"
-    [ "$CO_TYPE" = none ] && continue
     paths=$(printf '%s' "$found" | LC_ALL=C awk -F"$TAB" -v k="$kind" -v c="$cand" '$1 == k && $2 == c { print $3 }')
+    if [ "$CO_TYPE" = none ]; then
+      while IFS= read -r p; do
+        [ -n "$p" ] && add_skip skipgit "$(tilde "$p")" "$CO_DETAIL"
+      done <<EOF
+$paths
+EOF
+      continue
+    fi
     n=$(printf '%s\n' "$paths" | grep -c .)
     [ "$CO_TYPE" = wt ] && grp=${kind}wt || grp=${kind}main
     prot=no; [ "$CO_DETAIL" != - ] && prot=yes
-    co=-; [ "$CO_TYPE" = wt ] && co=$CO_TOP
+    co=-; [ "$CO_TYPE" = wt ] && co="$CO_TOP"
     add_row "$kind" "$grp" "$(checkout_name)" "$n" 0 0 "$CO_DETAIL" "$prot" off "$co"
     while IFS= read -r p; do [ -n "$p" ] && add_path "$RID" "$p"; done <<EOF
 $paths
@@ -362,21 +508,37 @@ EOF
   return 0
 }
 
-# rclone's cache folder, as rclone reports it, or empty.
-rclone_cache() {
-  command -v rclone >/dev/null 2>&1 || return 0
-  rclone config paths 2>/dev/null | sed -n 's/^Cache dir: *//p' | head -1
-}
-
 scan_caches() {
+  need_tmp
   wanted cache || return 0
   progress 'scanning the cache folder ...'
   cdir=$(space_cache_dir)
-  [ -d "$cdir" ] || return 0
-  rc=$(rclone_cache); rc=${rc%/}
+  [ -d "$cdir" ] || { add_note cache "$(tilde "$cdir") does not exist"; return 0; }
+  # rclone's cache folder, as rclone reports it. When rclone is there but does
+  # not say, which folder is its is not known, and the note says so.
+  rc=''
+  if command -v rclone >/dev/null 2>&1; then
+    if paths=$(rclone config paths 2>"$SPACE_TMP/rclone.err"); then
+      rc=$(printf '%s\n' "$paths" | sed -n 's/^Cache dir: *//p' | head -1); rc=${rc%/}
+      [ -n "$rc" ] || add_note cache 'rclone config paths named no cache folder, so none here is protected as azure-files-sync state'
+    else
+      err=$(one_line "$(cat "$SPACE_TMP/rclone.err")")
+      add_note cache "rclone config paths failed (${err:-it printed nothing}), so no folder here is protected as azure-files-sync state"
+    fi
+  fi
+  entries=$(find "$cdir/" -mindepth 1 -maxdepth 1 2>"$SPACE_TMP/find.err" | sed 's|//*|/|g' | sort)
+  # Only folders are listed. The rest are counted, by what they are, in a note.
+  links=0 sockets=0 files=0 others=0
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    case "$p" in *"$TAB"*) continue ;; esac
+    if [ -L "$p" ]; then links=$((links + 1)); continue
+    elif [ -S "$p" ]; then sockets=$((sockets + 1)); continue
+    elif [ -f "$p" ]; then files=$((files + 1)); continue
+    elif [ ! -d "$p" ]; then others=$((others + 1)); continue
+    fi
+    case "$p" in
+      *"$TAB"*) add_skip skipname "$(tilde "$(shown_name "$p")")" 'its name holds a tab, which space cannot keep in its lists'; continue ;;
+    esac
     if [ -n "$rc" ] && [ "$p" = "$rc" ]; then
       add_row cache cache "${p##*/}" 1 0 0 'azure-files-sync state' yes off
     else
@@ -384,19 +546,36 @@ scan_caches() {
     fi
     add_path "$RID" "$p"
   done <<EOF
-$(find "$cdir/" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|//*|/|g' | sort)
+$entries
 EOF
+  what=''
+  [ "$files" -gt 0 ] && what="$what, $(counted "$files" file files)"
+  [ "$sockets" -gt 0 ] && what="$what, $(counted "$sockets" socket sockets)"
+  [ "$links" -gt 0 ] && what="$what, $(counted "$links" link links)"
+  [ "$others" -gt 0 ] && what="$what, $(counted "$others" 'other entry' 'other entries')"
+  [ -n "$what" ] && add_note cache "not listed, as only folders are: ${what#, } directly in $(tilde "$cdir")"
+  skip_unreadable "$SPACE_TMP/find.err"
   return 0
 }
 
 PNPM_STORE=''
 PNPM_ROW=''
 scan_pnpm() {
+  need_tmp
   wanted pnpm || return 0
   progress 'asking pnpm where its store is ...'
-  command -v pnpm >/dev/null 2>&1 || return 0
-  PNPM_STORE=$(pnpm store path 2>/dev/null) || PNPM_STORE=''
-  [ -n "$PNPM_STORE" ] && [ -d "$PNPM_STORE" ] || { PNPM_STORE=''; return 0; }
+  command -v pnpm >/dev/null 2>&1 || { add_note pnpm '`pnpm` command not found'; return 0; }
+  if ! PNPM_STORE=$(pnpm store path 2>"$SPACE_TMP/pnpm.err"); then
+    err=$(one_line "$(cat "$SPACE_TMP/pnpm.err")")
+    add_note pnpm "pnpm store path failed: ${err:-it printed nothing}"
+    PNPM_STORE=''
+    return 0
+  fi
+  if [ -z "$PNPM_STORE" ] || [ ! -d "$PNPM_STORE" ]; then
+    add_note pnpm "pnpm store path gave '$PNPM_STORE', which is not a folder"
+    PNPM_STORE=''
+    return 0
+  fi
   add_row pnpm pnpm "$(tilde "$PNPM_STORE")" 1 0 0 - no off
   PNPM_ROW=$RID
   add_path "$RID" "$PNPM_STORE"
@@ -406,69 +585,102 @@ scan_pnpm() {
 
 # DOCKER_PLACE is where docker's rows go, from lib/space-disk.sh: "own" for a
 # disk of its own that the OS file can name, a path for the section of the
-# filesystem holding Docker's disk image, or "unknown" when its disk cannot be
-# found. Empty when docker's kinds are not offered on this OS. DOCKER_DOWN says
-# why docker could not be asked, when it could not.
+# filesystem holding Docker's disk image, "unknown" when its disk cannot be
+# found, or "unsupported" on an OS where docker is not offered. DOCKER_DOWN is
+# set when docker gave no answer, and its notes say what happened.
 DOCKER_PLACE=''
 DOCKER_DOWN=''
-DOCKER_TOTAL_KIB=0
-DOCKER_IMAGES_KIB=0
+DOCKER_TOTAL_KIB=''
+DOCKER_IMAGES_KIB=''
+# Whether which containers use which images is known. When it is not, no
+# image can be offered, since any of them might be in use.
+DOCKER_USE_KNOWN=yes
+
+# A docker command's output, or its error text as a note under the group and
+# a failure. The error goes to the note as docker printed it.
+docker_ask() {
+  group=$1 label=$2; shift 2
+  if DOUT=$(docker "$@" 2>"$SPACE_TMP/docker.err"); then return 0; fi
+  err=$(one_line "$(cat "$SPACE_TMP/docker.err")")
+  add_note "$group" "docker $label failed: ${err:-it printed nothing}"
+  return 1
+}
+
 scan_docker() {
+  need_tmp
   wanted img || wanted ctr || return 0
   DOCKER_PLACE=$(space_docker_where) || {
-    DOCKER_PLACE=''
-    NOTES="${NOTES}docker is not supported on this OS yet$NL"
+    DOCKER_PLACE=unsupported
+    add_note docker 'docker is not supported on this OS yet'
     return 0
   }
-  command -v docker >/dev/null 2>&1 || { DOCKER_DOWN='docker is not installed'; return 0; }
+  command -v docker >/dev/null 2>&1 || { DOCKER_DOWN=yes; add_note docker '`docker` command not found'; return 0; }
   progress 'asking docker ...'
-  docker info >/dev/null 2>&1 || { DOCKER_DOWN='docker is not reachable'; return 0; }
+  if ! docker info >/dev/null 2>"$SPACE_TMP/docker.err"; then
+    DOCKER_DOWN=yes
+    err=$(cat "$SPACE_TMP/docker.err")
+    [ -n "$err" ] || err='(it printed nothing)'
+    add_note docker "docker info failed: $(one_line "$err")"
+    return 0
+  fi
 
-  totals=$(docker system df --format "{{.Type}}$TAB{{.Size}}" 2>/dev/null)
-  while IFS="$TAB" read -r type size; do
-    [ -n "$type" ] || continue
-    kib=$(docker_kib "$size")
-    DOCKER_TOTAL_KIB=$((DOCKER_TOTAL_KIB + kib))
-    [ "$type" = Images ] && DOCKER_IMAGES_KIB=$kib
-  done <<EOF
-$totals
-EOF
-
-  # Every container, with the image it holds. Running ones are not offered,
-  # and the images they hold are never offered either.
-  ids=$(docker ps -aq --no-trunc 2>/dev/null)
-  if [ -n "$ids" ]; then
-    # shellcheck disable=SC2086  # one argument per container id
-    held=$(docker inspect --format "{{.Id}}$TAB{{.Image}}" $ids 2>/dev/null)
-    ctrs=$(docker ps -a --no-trunc --size --format "{{.ID}}$TAB{{.Names}}$TAB{{.State}}$TAB{{.Size}}$TAB{{.Status}}" 2>/dev/null)
-    while IFS="$TAB" read -r cid cname state size status; do
-      [ -n "$cid" ] || continue
-      iid=$(printf '%s\n' "$held" | LC_ALL=C awk -F"$TAB" -v c="$cid" '$1 == c { print $2; exit }')
-      row=-
-      case "$state" in
-        exited|created|dead)
-          if wanted ctr; then
-            kib=$(docker_kib "${size%% *}")
-            case "$status" in
-              Exited*) idle="idle ${status#*) }"; idle=${idle% ago} ;;
-              Created*) idle='never started' ;;
-              *) idle=$status ;;
-            esac
-            add_row ctr ctr "$cname" 1 "$kib" "$kib" "$idle" no off
-            add_path "$RID" "$cid"
-            row=$RID
-          fi
-          ;;
-      esac
-      CTRIMG="$CTRIMG$cid$TAB${iid:--}$TAB$row$NL"
+  if docker_ask img "system df" system df --format "{{.Type}}$TAB{{.Size}}"; then
+    DOCKER_TOTAL_KIB=0
+    while IFS="$TAB" read -r type size; do
+      [ -n "$type" ] || continue
+      kib=$(docker_kib "$size")
+      DOCKER_TOTAL_KIB=$((DOCKER_TOTAL_KIB + kib))
+      [ "$type" = Images ] && DOCKER_IMAGES_KIB=$kib
     done <<EOF
-$ctrs
+$DOUT
 EOF
+  fi
+
+  # Every container, with the image it holds. Containers that are not stopped
+  # are not offered, the images they hold are never offered either, and a note
+  # counts them.
+  if docker_ask ctr "ps -a" ps -aq --no-trunc; then
+    ids=$DOUT
+    held=''
+    if [ -n "$ids" ]; then
+      # shellcheck disable=SC2086  # one argument per container id
+      if docker_ask ctr inspect inspect --format "{{.Id}}$TAB{{.Image}}" $ids; then held=$DOUT; else DOCKER_USE_KNOWN=no; fi
+    fi
+    if [ -n "$ids" ] && docker_ask ctr "ps -a --size" ps -a --no-trunc --size --format "{{.ID}}$TAB{{.Names}}$TAB{{.State}}$TAB{{.Size}}$TAB{{.Status}}"; then
+      notstopped=''
+      while IFS="$TAB" read -r cid cname state size status; do
+        [ -n "$cid" ] || continue
+        iid=$(printf '%s\n' "$held" | LC_ALL=C awk -F"$TAB" -v c="$cid" '$1 == c { print $2; exit }')
+        row=-
+        case "$state" in
+          exited|created|dead)
+            if wanted ctr; then
+              kib=$(docker_kib "${size%% *}")
+              add_row ctr ctr "$cname" 1 "$kib" "$kib" "$status" no off
+              add_path "$RID" "$cid"
+              row=$RID
+            fi
+            ;;
+          *) notstopped="$notstopped$state$NL" ;;
+        esac
+        CTRIMG="$CTRIMG$cid$TAB${iid:--}$TAB$row$NL"
+      done <<EOF
+$DOUT
+EOF
+      if [ -n "$notstopped" ] && wanted ctr; then
+        counts=$(printf '%s' "$notstopped" | sort | uniq -c | LC_ALL=C awk '{ printf "%s%d %s", (NR > 1 ? ", " : ""), $1, $2 }')
+        add_note ctr "not listed, as they are not stopped: $counts"
+      fi
+    elif [ -n "$ids" ]; then
+      DOCKER_USE_KNOWN=no
+    fi
+  else
+    DOCKER_USE_KNOWN=no
   fi
 
   wanted img || return 0
   progress 'asking docker for image sizes ...'
-  imgs=$(docker system df -v --format "{{range .Images}}{{.ID}}$TAB{{.Repository}}$TAB{{.Tag}}$TAB{{.UniqueSize}}$TAB{{.SharedSize}}$NL{{end}}" 2>/dev/null)
+  docker_ask img "system df -v" system df -v --format "{{range .Images}}{{.ID}}$TAB{{.Repository}}$TAB{{.Tag}}$TAB{{.UniqueSize}}$TAB{{.SharedSize}}$NL{{end}}" || return 0
   # One row per namespace: the repository up to its first /, the whole name
   # when there is none, and <untagged> for an image with no repository.
   nsrows=''
@@ -487,23 +699,37 @@ EOF
     add_path "$rid" "$ref"
     IMGT="$IMGT$ref$TAB$iid$TAB$(docker_kib "$uniq")$TAB$(docker_kib "$shared")$TAB$rid$NL"
   done <<EOF
-$imgs
+$DOUT
 EOF
-  # A namespace row's ITEMS is its image count and its SIZE the sum of their
-  # unique sizes.
-  #
-  # TODO(claude): undecided: what SIZE a namespace row shows. The sum of unique
-  # sizes is what only those images hold; the sum of full sizes would count
-  # shared layers more than once.
-  ROWT=$(printf '%s' "$ROWT" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" -v imgt="$IMGT" '
-    BEGIN { n = split(imgt, l, "\n"); for (i = 1; i <= n; i++) if (l[i] != "") { split(l[i], f, "\t"); c[f[5]]++; u[f[5]] += f[3] } }
-    $2 == "img" { $6 = c[$1] + 0; $7 = u[$1] + 0 }
+  # A namespace row's ITEMS is its image references. Its SIZE is a range: low
+  # is the unique size of each image only this row has a tag of, high the full
+  # size of every image it has a tag of, each image counted once. The figures
+  # are kept as Z_<row>, its SIZE text, and its low in ROWT.
+  sizes=$(printf '%s' "$IMGT" | LC_ALL=C awk -F"$TAB" '
+    $1 != "" {
+      c[$5]++
+      if (!(($2, $5) in seen)) { seen[$2, $5] = 1; full[$5] += $3 + $4; rows[$2] = rows[$2] " " $5; u[$2] = $3 }
+    }
+    END {
+      for (id in rows) { n = split(rows[id], rr, " "); if (n == 1) lo[rr[1]] += u[id] }
+      for (r in c) print r "\t" c[r] "\t" lo[r] + 0 "\t" full[r] + 0
+    }')
+  while IFS="$TAB" read -r rid n lo hi; do
+    [ -n "$rid" ] || continue
+    z=$(range_text "$lo" "$hi")
+    eval "Z_$rid=\$z"
+  done <<EOF
+$sizes
+EOF
+  ROWT=$(printf '%s\n--\n%s' "$sizes" "$ROWT" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" '
+    $0 == "--" { part = 1; next }
+    part != 1 { if ($1 != "") { c[$1] = $2; lo[$1] = $3 }; next }
+    $2 == "img" { $6 = c[$1] + 0; $7 = lo[$1] + 0 }
     { print }')$NL
   return 0
 }
 
 # ── measuring ───────────────────────────────────────────────────────────────
-
 
 # SIZE for every filesystem row, then what deleting each frees.
 #
@@ -515,7 +741,11 @@ EOF
 #
 # The pnpm store is part of it only when node_modules are scanned too, since
 # its files' other links are in node_modules.
+#
+# What du could not read is counted per row and said in its detail: its SIZE
+# and FREES leave it out, since its size is not known.
 measure() {
+  need_tmp
   progress 'measuring ...'
   # Each filesystem row's paths, in row order.
   rowpaths=$(printf '%s\n--\n%s' "$ROWT" "$PATHT" | LC_ALL=C awk -F"$TAB" '
@@ -525,20 +755,31 @@ measure() {
   # One du over every path, counting each hard link, since a du that counts a
   # file once counts it under whichever path it met first. The links found
   # below take the extra counts back out, row by row.
-  sizes=$(printf '%s\n' "$rowpaths" | cut -f2- | grep . | space_sizes)
+  sizes=$(printf '%s\n' "$rowpaths" | cut -f2- | grep . | space_sizes 2>"$SPACE_TMP/du.err")
   progress 'looking for hard links ...'
   # The pnpm store's other links are in node_modules, so it is looked at only
   # when they are.
   links=$(printf '%s\n' "$rowpaths" | LC_ALL=C awk -F"$TAB" -v p="$PNPM_ROW" -v nm="$(wanted nm && echo yes)" \
     '$2 != "" && !($1 == p && nm != "yes") { print substr($0, length($1) + 2) }' | space_links)
   pnpm_single=0
-  [ -n "$PNPM_ROW" ] && pnpm_single=$(space_single_kib "$PNPM_STORE")
+  if [ -n "$PNPM_ROW" ]; then
+    pnpm_single=$(space_single_kib "$PNPM_STORE" 2>"$SPACE_TMP/single.err")
+    n=$(grep -c . "$SPACE_TMP/single.err")
+    [ "$n" -gt 0 ] && add_note pnpm "$(counted "$n" entry entries) in the store could not be read, and its low FREES figure leaves them out"
+  fi
 
-  # Paths to rows, then each linked file to the rows its links are in.
-  facts=$(printf '%s\n--\n%s\n--\n%s\n' "$PATHT" "$sizes" "$links" | LC_ALL=C awk -F"$TAB" -v pnpm="$PNPM_ROW" '
+  # Paths to rows, then each linked file to the rows its links are in, then
+  # each complaint from du to the row whose path holds it.
+  facts=$(printf '%s\n--\n%s\n--\n%s\n--\n%s\n' "$PATHT" "$sizes" "$links" "$(complaints < "$SPACE_TMP/du.err")" | LC_ALL=C awk -F"$TAB" -v pnpm="$PNPM_ROW" '
+    function row_of(p,   q) {
+      q = p
+      while (q != "") { if (q in rowof) return rowof[q]; if (!sub(/\/[^\/]*$/, "", q)) break }
+      return ""
+    }
     $0 == "--" { part++; next }
     part == 0 { if ($1 != "") rowof[$2] = $1; next }
     part == 1 { r = rowof[substr($0, length($1) + 2)]; if (r != "") sizel[r] += $1; next }
+    part == 3 { r = row_of($1); if (r != "") unread[r]++; next }
     {
       start = $1; ino = $2; nl[ino] = $3; kb[ino] = $4
       r = rowof[start]
@@ -562,18 +803,27 @@ measure() {
       for (r in size) print "size\t" r "\t" size[r]
       for (r in ml) print "ml\t" r "\t" ml[r]
       for (r in inside) print "in\t" r "\t" inside[r]
+      for (r in unread) print "unread\t" r "\t" unread[r]
       for (k in sig) print "sig\t" k "\t" sig[k] "\t" sp[k]
     }')
   SIGT=$(printf '%s\n' "$facts" | LC_ALL=C awk -F"$TAB" '$1 == "sig" { print $2 FS $3 FS $4 }')
 
   ROWT=$(printf '%s\n--\n%s' "$facts" "$ROWT" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" -v pnpm="$PNPM_ROW" -v single="$pnpm_single" '
     $0 == "--" { part++; next }
-    part == 0 { if ($1 == "ml") ml[$2] = $3; else if ($1 == "in") inside[$2] = $3; else if ($1 == "size") size[$2] = $3; next }
+    part == 0 {
+      if ($1 == "ml") ml[$2] = $3; else if ($1 == "in") inside[$2] = $3
+      else if ($1 == "size") size[$2] = $3; else if ($1 == "unread") unread[$2] = $3
+      next
+    }
     $1 == "" { next }
     $2 ~ /^(rust|nm|cache|pnpm)$/ {
       $7 = size[$1] + 0
       if ($1 == pnpm) $8 = single + 0
       else { own = $7 - ml[$1] + inside[$1]; if (own < 0) own = 0; $8 = own }
+      if (unread[$1] > 0) {
+        u = ((unread[$1] == 1) ? "1 entry" : unread[$1] " entries") " could not be read and are not counted"
+        $9 = ($9 == "-") ? u : $9 "; " u
+      }
     }
     { print }')$NL
   return 0
@@ -581,7 +831,8 @@ measure() {
 
 # ── sections ────────────────────────────────────────────────────────────────
 
-# SECTT, one line per disk: id, mount point, type, used KiB, header, short name.
+# SECTT, one line per section: id, mount point, type, used KiB, header, short
+# name for its frees line ('-' for a section with no frees line).
 SECTT=''
 place_rows() {
   progress 'finding which disk each row is on ...'
@@ -601,7 +852,7 @@ place_rows() {
     where="$where${NL}_$k$TAB$p"
   done
   case "$DOCKER_PLACE" in
-    ''|own|unknown) ;;
+    ''|own|unknown|unsupported) ;;
     *) [ -n "$DOCKER_DOWN" ] || where="$where${NL}_docker$TAB$DOCKER_PLACE" ;;
   esac
   where=${where#"$NL"}
@@ -614,36 +865,43 @@ place_rows() {
   }
   mounts=$(printf '%s\n' "$wpaths" | dfp)
   # df leaves out a path it cannot read, which would put every later answer
-  # against the wrong row, so then each path is asked on its own.
+  # against the wrong row, so then each path is asked on its own, and one df
+  # cannot answer for is marked as not known.
   if [ "$(printf '%s\n' "$mounts" | grep -c .)" -ne "$(printf '%s\n' "$wpaths" | grep -c .)" ]; then
-    mounts=$(printf '%s\n' "$wpaths" | while IFS= read -r p; do m=$(printf '%s\n' "$p" | dfp); printf '%s\n' "${m:-?${TAB}0}"; done)
+    mounts=$(printf '%s\n' "$wpaths" | while IFS= read -r p; do m=$(printf '%s\n' "$p" | dfp); printf '%s\n' "${m:-?${TAB}?}"; done)
   fi
   devs=$(printf '%s\n' "$wpaths" | space_devs)
   # A disk is a device: the same filesystem mounted in several places (a bind
-  # mount) is one disk, named by the shortest of its mount points.
+  # mount) is one disk, named by the shortest of its mount points. Paths whose
+  # device or mount df and stat could not give share one section that says so.
   placed=$(printf '%s\n--\n%s\n--\n%s\n' "$ids" "$devs" "$mounts" | LC_ALL=C awk -F"$TAB" '
     $0 == "--" { part++; n = 0; next }
     part == 0 { if ($0 != "") id[++k] = $0; next }
     part == 1 { dev[++n] = $0; next }
     { n++; d = dev[n]
+      if (d == "?" || $1 == "?") d = "?"
       if (!(d in sid)) { sid[d] = "s" (++s); order[s] = d; used[d] = $2 }
       if (!(d in mount) || length($1) < length(mount[d])) mount[d] = $1
       print "P\t" id[n] "\t" sid[d] }
-    END { for (i = 1; i <= s; i++) { d = order[i]; print "S\t" sid[d] "\t" mount[d] "\t" used[d] } }')
+    END { for (i = 1; i <= s; i++) { d = order[i]; print "S\t" sid[d] "\t" ((d == "?") ? "?" : mount[d]) "\t" used[d] } }')
 
   SECTT=''
   PLACES=$(printf '%s\n' "$placed" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" '$1 == "P" { print $2, $3 }')$NL
   while IFS="$TAB" read -r sid mount used; do
     [ -n "$sid" ] || continue
-    fst=$(space_fstype "$mount")
-    if [ "$fst" = tmpfs ]; then
-      head="memory · tmpfs on $mount · $(human "$used") used"; short="memory at $mount"
+    if [ "$mount" = '?' ]; then
+      head='disk not known: df and stat gave no answer for these rows'; short='the disk not known'; used=-
     else
-      special=$(space_disk_name "$mount")
-      if [ -n "$special" ]; then
-        head="$special · $(human "$used") used"; short=${special%% · *}
+      fst=$(space_fstype "$mount")
+      if [ "$fst" = tmpfs ]; then
+        head="memory · tmpfs on $mount · $(human "$used") used"; short="memory at $mount"
       else
-        head="$mount · ${fst:-disk} · $(human "$used") used"; short=$mount
+        special=$(space_disk_name "$mount")
+        if [ -n "$special" ]; then
+          head="$special · $(human "$used") used"; short=${special%% · *}
+        else
+          head="$mount${fst:+ · $fst} · $(human "$used") used"; short=$mount
+        fi
       fi
     fi
     SECTT="$SECTT$sid$TAB$mount$TAB${fst:--}$TAB$used$TAB$head$TAB$short$NL"
@@ -651,35 +909,45 @@ place_rows() {
 $(printf '%s\n' "$placed" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" '$1 == "S" { print $2, $3, $4 }')
 EOF
 
-  # Docker's own section: a disk the OS file names, a disk nobody could find
-  # (headed only with Docker's own total, since nothing else is known), or
-  # docker not answering (headed "Docker", with the reason where its rows go).
-  #
-  # TODO(claude): undecided: the header when docker cannot be reached. Just
-  # "Docker" for now, with no frees line, since nothing in it can be ticked.
+  # Docker's own section, whenever docker was asked for: a disk the OS file
+  # names, a disk nobody could find (headed only with Docker's own total), or
+  # docker not offered or not answering (headed with what is known about its
+  # disk, its notes saying why). Only a section with rows has a frees line.
   if [ -n "$DOCKER_PLACE" ]; then
-    dhead=''
-    if [ -n "$DOCKER_DOWN" ]; then dhead=Docker; dshort=Docker
-    elif [ "$DOCKER_PLACE" = own ]; then dhead=$(space_docker_label "$DOCKER_TOTAL_KIB"); dshort='Docker disk'
-    elif [ "$DOCKER_PLACE" = unknown ]; then dhead="Docker · $(human "$DOCKER_TOTAL_KIB") used"; dshort=Docker
-    fi
+    dhead=''; dshort='-'
+    case "$DOCKER_PLACE" in
+      unsupported) dhead=Docker ;;
+      own)
+        dhead=$(space_docker_label "$DOCKER_TOTAL_KIB")
+        [ -n "$DOCKER_DOWN" ] || dshort='Docker disk'
+        ;;
+      unknown)
+        dhead="Docker${DOCKER_TOTAL_KIB:+ · $(human "$DOCKER_TOTAL_KIB") used}"
+        [ -n "$DOCKER_DOWN" ] || dshort=Docker
+        ;;
+      *) [ -n "$DOCKER_DOWN" ] && dhead=Docker ;;
+    esac
     if [ -n "$dhead" ]; then
-      SECTT="${SECTT}sd$TAB-$TAB-$TAB$DOCKER_TOTAL_KIB$TAB$dhead$TAB$dshort$NL"
+      SECTT="${SECTT}sd$TAB-$TAB-$TAB${DOCKER_TOTAL_KIB:--}$TAB$dhead$TAB$dshort$NL"
       PLACES="${PLACES}_docker${TAB}sd$NL"
     fi
   fi
+  # What is found and not offered has a section of its own, with no frees line.
+  case "$ROWT" in
+    *"${TAB}skip$TAB"*) SECTT="${SECTT}sx$TAB-$TAB-$TAB-${TAB}Not offered$TAB-$NL" ;;
+  esac
 
   ROWT=$(printf '%s\n--\n%s' "$PLACES" "$ROWT" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" '
     $0 == "--" { part = 1; next }
     part != 1 { if ($1 != "") s[$1] = $2; next }
     $1 == "" { next }
-    { k = $2; $4 = ($2 == "img" || $2 == "ctr") ? s["_docker"] : s[$1]; print }')$NL
+    { $4 = ($2 == "img" || $2 == "ctr") ? s["_docker"] : ($2 == "skip") ? "sx" : s[$1]; print }')$NL
   return 0
 }
 
 # ── the list, after every key ───────────────────────────────────────────────
 
-GROUP_ORDER='rustwt rustmain nmwt nmmain pnpm cache img ctr'
+GROUP_ORDER='rustwt rustmain nmwt nmmain pnpm cache img ctr skipgit skipread skipname'
 group_name() {
   case "$1" in
     rustwt) GNAME='Rust builds in worktrees' ;;
@@ -690,8 +958,14 @@ group_name() {
     cache) GNAME='caches' ;;
     img) GNAME=images ;;
     ctr) GNAME='stopped containers' ;;
+    skipgit) GNAME='not in a git checkout' ;;
+    skipread) GNAME='could not be read' ;;
+    skipname) GNAME='names space cannot hold' ;;
   esac
 }
+
+# The kind a group's notes are kept under.
+group_kind() { case "$1" in rust*) GK=rust ;; nm*) GK='nm' ;; *) GK=$1 ;; esac; }
 
 # Whether this kind was scanned, so its group is shown even when empty.
 group_scanned() {
@@ -700,15 +974,16 @@ group_scanned() {
     nm*) wanted nm ;;
     pnpm) wanted pnpm ;;
     cache) wanted cache ;;
-    img) wanted img && [ -n "$DOCKER_PLACE" ] && [ -z "$DOCKER_DOWN" ] ;;
-    ctr) wanted ctr && [ -n "$DOCKER_PLACE" ] && [ -z "$DOCKER_DOWN" ] ;;
+    img) wanted img && [ -z "$DOCKER_DOWN" ] && [ "$DOCKER_PLACE" != unsupported ] ;;
+    ctr) wanted ctr && [ -z "$DOCKER_DOWN" ] && [ "$DOCKER_PLACE" != unsupported ] ;;
+    *) return 1 ;;
   esac
 }
 
 frees_text() {
   FREES=''
   [ "$3" = yes ] || return 0
-  if [ "$1" = "$2" ]; then FREES=$(human "$1"); else FREES="$(human "$1")$EN_DASH$(human "$2")"; fi
+  FREES=$(range_text "$1" "$2")
 }
 
 # An image is held when a container still has it and that container is not
@@ -724,10 +999,36 @@ $CTRIMG
 EOF
 }
 
+# The note lines of a group or section, for ROWS.
+note_lines() {
+  NLINES=''
+  n=0
+  while IFS="$TAB" read -r g text; do
+    [ "$g" = "$1" ] || continue
+    n=$((n + 1))
+    NLINES="${NLINES}N$2_$n${TAB}note$TAB$text$NL"
+    PICKER_LABELS="${PICKER_LABELS}N$2_$n "
+  done <<EOF
+$NOTES
+EOF
+}
+
 # For every row, group and disk: whether anything in it is ticked, and the
-# low and high of what that frees. Then ROWS for the picker.
+# low and high of what that frees. Then ROWS for the picker. With WIDTHS=yes it
+# also records the widest ITEMS, SIZE and FREES text of every line, open or
+# not, in WI, WS and WF.
 DERIVED=no
 STATIC_BLOCKED=' '
+WIDTHS=no
+WI=5; WS=4; WF=5; DETAIL_W=0
+widen() {
+  [ "$WIDTHS" = yes ] || return 0
+  text_width "$1"; [ "$TW" -gt "$WI" ] && WI=$TW
+  text_width "$2"; [ "$TW" -gt "$WS" ] && WS=$TW
+  text_width "$3"; [ "$TW" -gt "$WF" ] && WF=$TW
+  [ "$4" = - ] || { [ "${#4}" -gt "$DETAIL_W" ] && DETAIL_W=${#4}; }
+  return 0
+}
 derive() {
   # Defaults and the protection that never changes, once: the rows are known
   # before the first derive and do not change after it.
@@ -744,29 +1045,58 @@ EOF
   BLOCKED=$STATIC_BLOCKED
   PICKED=0
   held_images
-  # Images: blocked when every image in the row is held; frees what is not.
+  # Images. A row is blocked when every image it has a tag of is held, or when
+  # which containers use images is not known. An image frees space only when
+  # it is not held and every row with a tag of it is ticked; then it counts
+  # under the first of those rows.
   if [ -n "$IMGT" ]; then
     imgrows=' '
     while IFS="$TAB" read -r ref iid uniq shared rid; do
       [ -n "$ref" ] || continue
-      has "$rid" "$imgrows" || { imgrows="$imgrows$rid "; eval "N_$rid=0 F_$rid=0 U_$rid=0 S_$rid=0"; }
+      has "$rid" "$imgrows" || { imgrows="$imgrows$rid "; eval "N_$rid=0 F_$rid=0 X_$rid=0 L_$rid=0 H_$rid=0"; }
       eval "N_$rid=\$((N_$rid + 1))"
-      if has "$iid" "$HELD"; then eval "F_$rid=\$((F_$rid + 1))"; continue; fi
-      eval "U_$rid=\$((U_$rid + uniq)) S_$rid=\$((S_$rid + shared))"
+      has "$iid" "$HELD" && eval "F_$rid=\$((F_$rid + 1))"
     done <<EOF
 $IMGT
 EOF
+    # Each image once: its rows, whether all of them are ticked, its sizes.
+    imgs=$(printf '%s' "$IMGT" | LC_ALL=C awk -F"$TAB" '
+      $1 != "" { if (!($2 in u)) { order[++n] = $2; u[$2] = $3; s[$2] = $4 }
+                 if (!(($2, $5) in seen)) { seen[$2, $5] = 1; rows[$2] = rows[$2] " " $5 } }
+      END { for (i = 1; i <= n; i++) { id = order[i]; print id "\t" rows[id] " \t" u[id] "\t" s[id] } }')
     for rid in $imgrows; do
       n=0 f=0
       eval "n=\$N_$rid f=\$F_$rid"
-      eval "L_$rid=0 H_$rid=0 D_$rid=-"
-      # A row whose every image is held is protected. One with only some of
-      # them held stays tickable, leaves those out of what it removes and
-      # frees, and its detail counts them.
-      if [ "$f" -eq "$n" ]; then block_op "$rid"; eval "D_$rid='in use by a container'"
+      if [ "$DOCKER_USE_KNOWN" = no ]; then
+        block_op "$rid"; eval "D_$rid='containers using them not known'"
+      elif [ "$f" -eq "$n" ]; then block_op "$rid"; eval "D_$rid='in use by a container'"
       elif [ "$f" -gt 0 ]; then eval "D_$rid='$f of $n in use'"
+      else eval "D_$rid=-"
       fi
-      if picker_ticked "$rid"; then eval "L_$rid=\$U_$rid H_$rid=\$((U_$rid + S_$rid))"; fi
+    done
+    while IFS="$TAB" read -r iid irows uniq shared; do
+      [ -n "$iid" ] || continue
+      nr=0
+      for r in $irows; do nr=$((nr + 1)); done
+      if [ "$nr" -gt 1 ]; then
+        for r in $irows; do eval "X_$r=\$((X_$r + 1))"; done
+      fi
+      has "$iid" "$HELD" && continue
+      [ "$DOCKER_USE_KNOWN" = yes ] || continue
+      all=yes
+      for r in $irows; do picker_ticked "$r" || { all=no; break; }; done
+      [ "$all" = yes ] || continue
+      first=${irows# }; first=${first%% *}
+      eval "L_$first=\$((L_$first + uniq)) H_$first=\$((H_$first + uniq + shared))"
+    done <<EOF
+$imgs
+EOF
+    for rid in $imgrows; do
+      x=0; eval "x=\$X_$rid"
+      [ "$x" -gt 0 ] || continue
+      d=''; eval "d=\$D_$rid"
+      t="$x also tagged in another namespace"
+      if [ "$d" = - ]; then eval "D_$rid=\$t"; else eval "D_$rid=\"\$d; \$t\""; fi
     done
   fi
   while IFS="$TAB" read -r id kind grp sect name items size own detail prot def co; do
@@ -825,20 +1155,25 @@ EOF
     eval "GI_$gid=\$((GI_$gid + items)) GS_$gid=\$((GS_$gid + size)) GL_$gid=\$((GL_$gid + rl)) GH_$gid=\$((GH_$gid + rh))"
     # A row's line is only needed while its group is open.
     has "$gid" "$OPENED" || continue
-    # The size's human form never changes, so it is worked out once.
-    eval "z=\${Z_$id:-}"
-    [ -n "$z" ] || { z=$(human "$size"); eval "Z_$id=\$z"; }
-    eval "d=\$D_$id"
+    # The size's text never changes, so it is worked out once. What is not
+    # offered was not measured, so it has none.
+    zs=''; eval "zs=\${Z_$id+set}"
+    if [ -z "$zs" ]; then
+      if [ "$kind" = skip ]; then z=''; else z=$(human "$size"); fi
+      eval "Z_$id=\$z"
+    fi
+    eval "z=\$Z_$id d=\$D_$id"
     any=no; [ "$st" = on ] && any=yes
     frees_text "$rl" "$rh" "$any"
-    line="$id${TAB}row$TAB$name$TAB$items$TAB$z$TAB${FREES:--}$TAB$st$TAB${d:--}$NL"
+    widen "$items" "$z" "$FREES" "$d"
+    line="$id${TAB}row$TAB$name$TAB$items$TAB${z:--}$TAB${FREES:--}$TAB$st$TAB${d:--}$NL"
     eval "RL_$gid=\${RL_$gid}\$line"
   done <<EOF
 $ROWT
 EOF
 
-  # Then the list: each disk's header, its groups in a fixed order, and the
-  # rows of the groups that are open.
+  # Then the list: each section's header, its notes, its groups in a fixed
+  # order with their notes, and the rows of the groups that are open.
   ROWS=''
   PICKER_GROUPS=$NL
   PICKER_LABELS=' '
@@ -847,11 +1182,9 @@ EOF
     [ -n "$sid" ] || continue
     sect_lines=''
     sl=0; sh=0
-    # Docker not answering: its section says why, in place of its rows.
-    if [ "$sid" = sd ] && [ -n "$DOCKER_DOWN" ]; then
-      ROWS="${ROWS}L$sid${TAB}label$TAB$header${NL}N$sid${TAB}note$TAB$DOCKER_DOWN$NL"
-      PICKER_LABELS="${PICKER_LABELS}L$sid N$sid "
-      continue
+    if [ "$sid" = sd ]; then
+      note_lines docker "$sid"
+      sect_lines=$NLINES
     fi
     for g in $GROUP_ORDER; do
       gid="g$sid$g"
@@ -863,19 +1196,30 @@ EOF
         case "$g" in rust*) k=rust ;; nm*) k='nm' ;; img|ctr) k=docker ;; *) k=$g ;; esac
         case "$PLACES" in *"_$k$TAB$sid$NL"*) ;; *) continue ;; esac
       fi
-      [ "$g" = img ] && gs=$DOCKER_IMAGES_KIB
+      # SIZE: Docker's own total for the images, nothing for what was not
+      # measured, the sum of the rows otherwise.
+      case "$g" in
+        img) gsize=''; [ -n "$DOCKER_IMAGES_KIB" ] && gsize=$(human "$DOCKER_IMAGES_KIB") ;;
+        skip*) gsize='' ;;
+        *) gsize=$(human "$gs") ;;
+      esac
       PICKER_GROUPS="$PICKER_GROUPS$gid$TAB$members$NL"
       picker_group_state "$gid"
       frees_text "$gl" "$gh" "$gany"
+      widen "$gi" "$gsize" "$FREES" ''
       if [ "$members" = ' ' ]; then mark=' '; elif has "$gid" "$OPENED"; then mark=v; else mark='>'; fi
       group_name "$g"
-      sect_lines="$sect_lines$gid${TAB}group$TAB$GNAME$TAB$gi$TAB$(human "$gs")$TAB${FREES:--}$TAB$GSTATE$TAB$mark$NL"
+      sect_lines="$sect_lines$gid${TAB}group$TAB$GNAME$TAB$gi$TAB${gsize:--}$TAB${FREES:--}$TAB$GSTATE$TAB$mark$NL"
       has "$gid" "$OPENED" && eval "sect_lines=\$sect_lines\$RL_$gid"
+      group_kind "$g"
+      note_lines "$GK" "$gid"
+      sect_lines="$sect_lines$NLINES"
       sl=$((sl + gl)); sh=$((sh + gh))
     done
     [ -n "$sect_lines" ] || continue
     ROWS="${ROWS}L$sid${TAB}label$TAB$header$NL$sect_lines"
     PICKER_LABELS="${PICKER_LABELS}L$sid "
+    [ "$short" = - ] && continue
     frees_text "$sl" "$sh" yes
     SECT_FREES="$SECT_FREES$short$TAB$FREES$NL"
   done <<EOF
@@ -893,27 +1237,38 @@ EOF
   return 0
 }
 
-# ── the screen ──────────────────────────────────────────────────────────────
-
-# The name column is what the terminal's width leaves after the other columns,
-# never under 20. The detail column is counted among them at the width of the
-# longest detail, so the numbers never move as details come and go.
-DETAIL_W=0
-detail_width() {
-  DETAIL_W=$(printf '%s' "$ROWT" | LC_ALL=C awk -F"$TAB" '$9 != "-" && length($9) > w { w = length($9) } END { print w + 0 }')
-  if [ -n "$IMGT" ]; then
-    n=$(printf '%s' "$IMGT" | grep -c .)
-    # "N of M in use", or "in use by a container", whichever is longer.
-    w=${#n}; w=$((w * 2 + 11))
-    [ "$w" -lt 21 ] && w=21
-    [ "$w" -gt "$DETAIL_W" ] && DETAIL_W=$w
-  fi
+# Every number column as wide as its widest value, and the detail column as
+# wide as its longest text. Every line is known once the scan is done, and a
+# line's FREES is widest with everything ticked, since ticking more only adds
+# to it, while an image row's detail is longest with nothing ticked, when the
+# most of its images are held. So the widths are taken with every group open,
+# once with nothing ticked and once with every row ticked, then the real ticks
+# and opened groups are put back.
+column_widths() {
+  saved_sel=$SELECTED saved_open=$OPENED
+  derive
+  OPENED=$(printf '%s' "$PICKER_GROUPS" | LC_ALL=C awk -F"$TAB" 'BEGIN { printf " " } $1 != "" { printf "%s ", $1 }')
+  WIDTHS=yes
+  SELECTED=' '
+  derive
+  while IFS="$TAB" read -r id _; do [ -n "$id" ] && SELECTED="$SELECTED$id "; done <<EOF
+$ROWT
+EOF
+  derive
+  WIDTHS=no
+  SELECTED=$saved_sel OPENED=$saved_open
   return 0
 }
 
+# ── the screen ──────────────────────────────────────────────────────────────
+
+# The name column is what the terminal's width leaves after the other columns,
+# never under 20. The columns after the name: a space, ITEMS, a space, SIZE, a
+# space, FREES, two spaces, and the detail at its longest, so the numbers never
+# move as details come and go.
 name_width() {
   if [ -n "${NAME_W:-}" ]; then NW=$NAME_W; return 0; fi
-  NW=$((width - 39 - DETAIL_W))
+  NW=$((width - 9 - (1 + WI + 1 + WS + 1 + WF + 2) - DETAIL_W))
   [ "$NW" -lt 20 ] && NW=20
   return 0
 }
@@ -936,7 +1291,7 @@ picker_header() {
   printf '%bspace %s%b  %b[x] removes  [ ] keeps  [~] some  [-] protected%b\n' \
     "$BOLD" "$(tilde "$SCAN_DIR")" "$RESET" "$DIM" "$RESET"
   name_width
-  printf '\n%*s %5s %7s %12s\n' "$((NW + 9))" '' ITEMS SIZE FREES
+  printf '\n%*s %*s %*s %*s\n' "$((NW + 9))" '' "$WI" ITEMS "$WS" SIZE "$WF" FREES
 }
 
 picker_line() {
@@ -952,10 +1307,11 @@ EOF
   if [ "$type" = group ]; then mark=$extra; detail=''; else mark=' '; detail=$extra; name="    $name"; fi
   [ "$detail" = - ] && detail=''
   [ "$frees" = - ] && frees=''
+  [ "$size" = - ] && size=''
   fit "$name" "$NW"
-  pad_left "$items" 5; items=$PAD
-  pad_left "$size" 7; size=$PAD
-  pad_left "$frees" 12; frees=$PAD
+  pad_left "$items" "$WI"; items=$PAD
+  pad_left "$size" "$WS"; size=$PAD
+  pad_left "$frees" "$WF"; frees=$PAD
   picker_box "$state"
   if [ "$state" = skip ]; then
     printf ' %b %b %s %b%s %s %s %s%b  %s%b\n' "$point" "$BOX" "$mark" "$STRIKE" "$FIT" "$items" "$size" "$frees" "$UNSTRIKE" "$detail" "$RESET"
@@ -964,15 +1320,18 @@ EOF
   fi
 }
 
-# One line per disk: what the ticked rows free on it. Never a combined total.
+# One line per disk: what the ticked rows free on it, ending under FREES.
+# Never a combined total.
 picker_below() {
   printf '\n'
   name_width
+  end=$((9 + NW + 1 + WI + 1 + WS + 1 + WF))
   while IFS="$TAB" read -r short frees; do
     [ -n "$short" ] || continue
     label="       frees on $short"
-    w=$((NW + 36 - ${#label}))
-    [ "$w" -le "${#frees}" ] && w=$((${#frees} + 1))
+    text_width "$frees"
+    w=$((end - ${#label}))
+    [ "$w" -le "$TW" ] && w=$((TW + 1))
     pad_left "$frees" "$w"
     printf '%s%s\n' "$label" "$PAD"
   done <<EOF
@@ -1096,49 +1455,74 @@ log_removal() {
 
 row_field() { printf '%s' "$ROWT" | LC_ALL=C awk -F"$TAB" -v id="$1" -v f="$2" '$1 == id { print $f; exit }'; }
 
+# Every item that failed or was skipped, kept for the summary as well as said
+# when it happens, since a long run scrolls them away.
 outcome() {
   if [ "$1" -eq 0 ]; then
     REMOVED=$((REMOVED + 1)); log_line ok "$2" "$3"
   else
-    FAIL_COUNT=$((FAIL_COUNT + 1)); log_line failed "$2" "$3"
-    printf '  %bfailed%b  %s\n' "$YELLOW" "$RESET" "$3"
+    why=$(one_line "$4")
+    [ -n "$why" ] || why="exit status $1, nothing printed"
+    FAILED_N=$((FAILED_N + 1)); log_line failed "$2" "$3"
+    FAILED_LIST="$FAILED_LIST$3: $why$NL"
+    printf '  %bfailed%b  %s: %s\n' "$YELLOW" "$RESET" "$3" "$why"
   fi
 }
 
 skipped() {
-  FAIL_COUNT=$((FAIL_COUNT + 1)); log_line skipped "$1" "$2"
+  SKIPPED_N=$((SKIPPED_N + 1)); log_line skipped "$1" "$2"
+  SKIPPED_LIST="$SKIPPED_LIST$2: $3$NL"
   printf '  %bskipped%b  %s: %s\n' "$YELLOW" "$RESET" "$2" "$3"
 }
 
 # Decides nothing new, except the two checks made again just before deleting:
-# a worktree that has been locked since the scan is left alone, and a Rust
-# build folder that no longer looks like one is too.
+# a worktree that has been locked since the scan is left alone, and so is one
+# whose lock can no longer be read, and a Rust build folder that no longer
+# looks like one is too.
 run_removal() {
-  REMOVED=0; FAIL_COUNT=0
+  REMOVED=0; FAILED_N=0; SKIPPED_N=0; FAILED_LIST=''; SKIPPED_LIST=''; PRUNE=''
   while IFS="$TAB" read -r verb id target; do
     [ -n "$verb" ] || continue
     case "$verb" in
-      rmc) docker rm "$target" >/dev/null 2>&1; outcome "$?" rmc "$target" ;;
-      rmi) docker image rm "$target" >/dev/null 2>&1; outcome "$?" rmi "$target" ;;
+      rmc) err=$(docker rm "$target" 2>&1 >/dev/null); outcome "$?" rmc "$target" "$err" ;;
+      rmi) err=$(docker image rm "$target" 2>&1 >/dev/null); outcome "$?" rmi "$target" "$err" ;;
       run)
         printf '  %b%s%b\n' "$DIM" "$target" "$RESET"
-        pnpm store prune 2>&1 | sed 's/^/    /'
-        log_line ran run "$target"
+        out=$(pnpm store prune 2>&1); st=$?
+        printf '%s\n' "$out" | sed 's/^/    /'
+        if [ "$st" -eq 0 ]; then
+          log_line ran run "$target"; PRUNE="ran pnpm store prune; what it removed is in its output above"
+        else
+          outcome "$st" run "$target" "$out"
+        fi
         ;;
       del)
         co=$(row_field "$id" 12)
-        if [ "$co" != - ] && [ -n "$(cd "$co" 2>/dev/null && worktree_lock_reason "$co")" ]; then
-          skipped del "$target" 'its worktree is locked now'; continue
+        if [ "$co" != - ]; then
+          gdir=$(git -C "$co" rev-parse --absolute-git-dir 2>/dev/null) || gdir=''
+          lock_of "$co" "$gdir"
+          if [ -n "$LOCK_ERR" ]; then skipped del "$target" "its worktree's lock could not be read: $LOCK_ERR"; continue; fi
+          if [ -n "$LOCK" ]; then skipped del "$target" 'its worktree is locked now'; continue; fi
         fi
         if [ "$(row_field "$id" 2)" = rust ] && ! is_cargo_target "$target"; then
           skipped del "$target" 'no longer a cargo build folder'; continue
         fi
-        rm -rf "$target" 2>/dev/null; outcome "$?" del "$target"
+        err=$(rm -rf "$target" 2>&1); outcome "$?" del "$target" "$err"
         ;;
     esac
   done <<EOF
 $REMOVAL
 EOF
+}
+
+# What came of the run: every count, then every item that failed or was
+# skipped, again.
+say_summary() {
+  printf '\n%bremoved %s, failed %s, skipped %s%b\n' "$BOLD" "$REMOVED" "$FAILED_N" "$SKIPPED_N" "$RESET"
+  [ -n "$PRUNE" ] && printf '%s\n' "$PRUNE"
+  printf '%s' "$FAILED_LIST" | while IFS= read -r l; do [ -n "$l" ] && printf '  failed   %s\n' "$l"; done
+  printf '%s' "$SKIPPED_LIST" | while IFS= read -r l; do [ -n "$l" ] && printf '  skipped  %s\n' "$l"; done
+  return 0
 }
 
 # ── arguments ───────────────────────────────────────────────────────────────
@@ -1163,7 +1547,7 @@ parse_args() {
         exit 0 ;;
       *)
         case "$1" in -*) echo "space: unknown option: $1" >&2; exit 64 ;; esac
-        [ -z "$SCAN_DIR" ] || { echo "space: one folder only: $1" >&2; exit 64; }
+        [ -z "$SCAN_DIR" ] || { echo "space: one folder only, and both $SCAN_DIR and $1 were given" >&2; exit 64; }
         [ -d "$1" ] || { echo "space: not a folder: $1" >&2; exit 64; }
         SCAN_DIR=$1
         ;;
@@ -1175,17 +1559,17 @@ parse_args() {
 }
 
 scan() {
+  need_tmp
   scan_builds
   scan_caches
   scan_pnpm
   scan_docker
   measure
   place_rows
-  detail_width
+  column_widths
   progress_done
-  printf '%s' "$NOTES" | while IFS= read -r note; do
-    [ -n "$note" ] && printf '%bspace: %s%b\n' "$DIM" "$note" "$RESET" >&2
-  done
+  rm -rf "$SPACE_TMP"
+  SPACE_TMP=''
   return 0
 }
 
@@ -1197,9 +1581,9 @@ main() {
     exit 64
   done
   # A terminal means both stdin (the keys) and stdout (the picker).
-  if [ "$PLAN_ONLY" = false ] && { ! [ -t 0 ] || ! [ -t 1 ]; }; then
-    echo "space: no terminal to pick from; use --plan to print the list" >&2
-    exit 64
+  if [ "$PLAN_ONLY" = false ]; then
+    [ -t 0 ] || { echo "space: stdin is not a terminal, so there are no keys to pick with; --plan prints the list" >&2; exit 64; }
+    [ -t 1 ] || { echo "space: stdout is not a terminal, so there is nowhere to draw the picker; --plan prints the list" >&2; exit 64; }
   fi
 
   scan
@@ -1221,16 +1605,20 @@ main() {
 
   [ "$VERDICT" = quit ] && { printf 'nothing done\n'; exit 0; }
 
+  derive
+  [ "$PICKED" -eq 0 ] && { printf 'nothing selected\n'; exit 0; }
   build_removal
-  [ -z "$REMOVAL" ] && { printf 'nothing selected\n'; exit 0; }
+  [ -z "$REMOVAL" ] && { printf 'nothing to remove: the %s ticked rows hold nothing that can be removed now\n' "$PICKED"; exit 0; }
 
   open_all_groups
   print_ticked
   printf '\n%bstarting in 5 seconds, ctrl-c to abort%b\n\n' "$BOLD" "$RESET"
   sleep 5
+  need_tmp
   log_removal
   run_removal
-  printf '\n%bremoved %s, %s failed or skipped%b\n' "$DIM" "$REMOVED" "$FAIL_COUNT" "$RESET"
+  rm -rf "$SPACE_TMP"
+  say_summary
 }
 
 # Sourcing this file defines its functions and runs nothing, so a test can call

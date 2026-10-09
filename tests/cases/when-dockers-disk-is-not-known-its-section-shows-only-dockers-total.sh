@@ -27,6 +27,7 @@ mkdir -p "$HOME"
 . "$REPO/home/macos/lib/space-disk.sh"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+SPACE_TMP=$WORK
 
 assert_eq "$(space_docker_where)" unknown
 

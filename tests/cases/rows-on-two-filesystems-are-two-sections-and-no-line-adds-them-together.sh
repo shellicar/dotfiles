@@ -25,6 +25,7 @@ mkdir -p "$HOME"
 . "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+SPACE_TMP=$WORK
 
 [ "$(space_fstype /dev/shm 2>/dev/null)" = tmpfs ] ||
   skip "no memory-backed filesystem at /dev/shm on this machine, so there is no second kind of filesystem to put a row on"

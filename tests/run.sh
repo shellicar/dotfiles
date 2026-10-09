@@ -50,10 +50,8 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 # Skipped cases are named above and counted after the passes, so the line
-# still starts "tests: N passed" and N is only what ran.
-#
-# TODO(claude): undecided: how skipped cases show in the verdict line.
-# "tests: N passed, M skipped" for now, and nothing extra when none are.
+# still starts "tests: N passed" and N is only what ran. With none skipped the
+# line is as it always was.
 if [ "$skipped" -ne 0 ]; then
   printf 'tests: %d passed, %d skipped\n' "$((ran - skipped))" "$skipped"
 else

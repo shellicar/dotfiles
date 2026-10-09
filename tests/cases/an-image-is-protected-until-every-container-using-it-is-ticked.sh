@@ -20,6 +20,7 @@ guard_path
 . "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+SPACE_TMP=$WORK
 
 # derive keeps each row's figures in variables named after it.
 figure() { eval "printf '%s' \"\$$1\""; }
@@ -78,3 +79,24 @@ derive
 has r1 "$SELECTED" || fail "the images group tick should take alpine now"
 assert_eq "$(figure L_r1)" 100
 assert_eq "$(figure H_r1)" 110
+
+# An image tagged in two namespaces frees space only when both rows are
+# ticked, and counts once; each row says it is shared.
+IMGT="${IMGT}alpine:edge${TAB}sha256:w${TAB}200${TAB}20${TAB}r1$NL"
+PATHT="${PATHT}r1${TAB}alpine:edge$NL"
+SELECTED=' r2 r4 '
+derive
+assert_eq "$(figure L_r2)" 100
+assert_contains "$(figure D_r2)" '1 also tagged in another namespace'
+assert_contains "$(figure D_r1)" '1 also tagged in another namespace'
+SELECTED=' r1 r2 r3 r4 '
+derive
+# The shared image counts once, under the row of its first tag (acme's).
+assert_eq "$(figure L_r1)" 100
+assert_eq "$(figure L_r2)" 300
+
+# Every number column is as wide as its widest value, ranges included.
+OPENED=' '
+column_widths
+text_width "$(range_text 100 220)"
+[ "$WF" -ge "$TW" ] || fail "FREES is $WF wide, narrower than a range of $TW"

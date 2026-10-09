@@ -21,6 +21,7 @@ guard_path
 . "$REPO/home/macos/lib/space-disk.sh"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+SPACE_TMP=$WORK
 
 LIVE=4242
 ps() {
