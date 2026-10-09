@@ -11,7 +11,8 @@ describe "rows on different filesystems sit under different disk headers, a tmpf
 # another, so a figure that adds them answers no question anyone has.
 #
 # The filesystems are real: the case's own folder, on the disk, and /dev/shm,
-# a tmpfs. Both are only read.
+# a tmpfs. Both are only read. macOS has no tmpfs, so there the case says so
+# and is skipped.
 
 guard_path
 HOME=$WORK/home
@@ -19,32 +20,34 @@ mkdir -p "$HOME"
 # shellcheck source=../../home/common/lib/git-common.sh
 . "$REPO/home/common/lib/git-common.sh"
 # shellcheck source=../../home/linux/lib/space-os.sh
-. "$REPO/home/linux/lib/space-os.sh"
+. "$(os_lib space-os.sh)"
 # shellcheck source=../../home/linux/lib/space-disk.sh
-. "$REPO/home/linux/lib/space-disk.sh"
+. "$(os_lib space-disk.sh)"
 # shellcheck source=../../home/common/bin/space
 . "$REPO/home/common/bin/space"
+
+[ "$(space_fstype /dev/shm 2>/dev/null)" = tmpfs ] ||
+  skip "no memory-backed filesystem at /dev/shm on this machine, so there is no second kind of filesystem to put a row on"
 
 stty() { [ "$1" = size ] && { echo '30 120'; return 0; }; return 1; }
 
 WORK=$(cd "$WORK" && pwd -P)
 [ "$(space_fstype "$WORK")" != tmpfs ] || fail "the case's folder is on a tmpfs, so it cannot stand for a disk: $WORK"
-[ "$(space_fstype /dev/shm)" = tmpfs ] || fail "/dev/shm is not a tmpfs here"
 
 SCAN_DIR=$WORK
-TMP_ROOT=$WORK/tmp
-mkdir -p "$TMP_ROOT/on-disk"
+mkdir -p "$WORK/cache/on-disk"
 space_cache_dir() { printf '%s\n' "$WORK/cache"; }
 
-# Two /tmp rows, both ticked, each freeing its own figure: 1.0M on the disk
+# Two cache rows, both ticked, each freeing its own figure: 1.0M on the disk
 # and 2.0M in memory. Together they would be 3.0M.
-KINDS=' tmp '
-add_row tmp tmp on-disk 1 1024 1024 - no on
-add_path "$RID" "$TMP_ROOT/on-disk"
+KINDS=' cache '
+add_row cache cache on-disk 1 1024 1024 - no off
+add_path "$RID" "$WORK/cache/on-disk"
 DISK_ROW=$RID
-add_row tmp tmp in-memory 1 2048 2048 - no on
+add_row cache cache in-memory 1 2048 2048 - no off
 add_path "$RID" /dev/shm
 MEM_ROW=$RID
+SELECTED=" $DISK_ROW $MEM_ROW "
 
 place_rows
 open_all_groups

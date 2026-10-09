@@ -49,7 +49,7 @@ derive
 has r1 "$BLOCKED" || fail "alpine should be protected while its container stays"
 has r2 "$BLOCKED" && fail "acme should be tickable with one of its two images free"
 assert_eq "$(figure D_r1)" 'in use by a container'
-assert_eq "$(figure D_r2)" '1 of 2 in use by a container'
+assert_eq "$(figure D_r2)" '1 of 2 in use'
 
 # acme ticked: only the free image counts, low its unique, high plus shared.
 SELECTED=' r2 '

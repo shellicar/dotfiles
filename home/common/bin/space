@@ -12,15 +12,14 @@
 #   --node-modules       node_modules
 #   --pnpm               the pnpm store
 #   --caches             the user cache folder
-#   --tmp                /tmp, including Claude's temp folder
 #   --docker-containers  stopped docker containers
 #   --docker-images      docker images
 #   --docker             both docker kinds
 #   --plan               print the list and delete nothing
 #   -h, --help           show this
 #
-# With no filter every kind is scanned. Nothing starts ticked except the /tmp
-# rows. Keys: up/down (or k/j) move, space ticks, right/left (or l/h) open and
+# With no filter every kind is scanned. Nothing starts ticked.
+# Keys: up/down (or k/j) move, space ticks, right/left (or l/h) open and
 # close a group, r runs, q quits. After r the ticked rows are printed and
 # removal starts 5 seconds later; ctrl-c in that time stops it. What runs is
 # appended to ${XDG_STATE_HOME:-~/.local/state}/space/log.
@@ -47,7 +46,18 @@
 # no figure adds two disks together. A memory-backed filesystem is labelled as
 # memory. Where docker's data lives is per OS (lib/space-disk.sh): its own disk
 # on WSL, the main disk on macOS, and not supported on plain Linux, where docker
-# is refused rather than placed on a guessed disk.
+# is refused rather than placed on a guessed disk. When an OS that supports
+# docker cannot find its disk, the docker rows get a section of their own headed
+# only with Docker's total, and when docker cannot be reached its section says
+# why in place of its rows.
+#
+# `/tmp` is deliberately not scanned. If it is ever added: `/tmp` holds the
+# sockets of running programs (Claude Code's `claude-http-*.sock` and
+# `srt-mux-*`, VS Code's `vscode-*`). A socket frees no space, so `space` must
+# never list one as something to delete.
+#
+# The cache folder can hold sockets too, which is one reason only the folders
+# directly inside it are listed.
 #
 # ONLY INSIDE A GIT CHECKOUT. A Rust build folder or node_modules is listed only
 # when git says it is inside a checkout, which keeps out installed tools that
@@ -61,8 +71,8 @@
 # build folder's tag too.
 #
 # THE ORDER OF REMOVAL is containers, images, node_modules, Rust build folders,
-# caches, /tmp, Claude temp, then pnpm store prune: containers before the images
-# they hold, node_modules before the prune that frees what only they linked.
+# caches, then pnpm store prune: containers before the images they hold,
+# node_modules before the prune that frees what only they linked.
 
 set -u
 
@@ -96,7 +106,6 @@ EN_DASH='–'
 # How many characters the shell counts in the en dash: 1 where it counts
 # characters, 3 where it counts bytes. Padding subtracts the difference.
 DASH_EXTRA=$((${#EN_DASH} - 1))
-TMP_ROOT=/tmp
 LOG_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/space/log"
 
 # Whether the pnpm store's FREES shows a high figure. It rests on pnpm store
@@ -136,8 +145,7 @@ tilde() { case "$1" in "$HOME") printf '~' ;; "$HOME"/*) printf '~/%s' "${1#"$HO
 
 # One line on stderr, rewritten in place, while the scan runs.
 #
-# TODO(claude): undecided: whether progress shows when stderr is not a
-# terminal. It does not for now, since rewriting in place needs one.
+# Shown only when stderr is a terminal, since rewriting in place needs one.
 progress() { [ -t 2 ] && printf '\r%b[K%s' "$E" "$1" >&2; return 0; }
 progress_done() { [ -t 2 ] && printf '\r%b[K' "$E" >&2; return 0; }
 
@@ -166,7 +174,7 @@ fit() {
 #
 # ROWT, one line per row, tab separated:
 #   id kind group section name items size own detail protected default checkout
-# kind is rust, nm, pnpm, cache, tmp, ctmp, img or ctr. group is the kind, with
+# kind is rust, nm, pnpm, cache, img or ctr. group is the kind, with
 # rust and nm split into ...wt (in a linked worktree) and ...main. own is what
 # deleting the row alone frees, in KiB. checkout is the worktree's top folder
 # for a row in a linked worktree, else '-'.
@@ -381,75 +389,6 @@ EOF
   return 0
 }
 
-# Entries whose names differ only by random parts share a row, named with * for
-# each. A name is split at -, _ and .; a part is random when it is six or more
-# letters and digits and has a digit in it, or both upper and lower case, as
-# mktemp's and most generated names do. Entries share a row only when two or
-# more come out the same.
-#
-# TODO(claude): undecided: what counts as a random suffix. The rule above is the
-# simplest that catches mktemp's names and the hex in socket names.
-tmp_rows() {
-  LC_ALL=C awk '
-    function random(s) {
-      return length(s) >= 6 && s !~ /[^A-Za-z0-9]/ && (s ~ /[0-9]/ || (s ~ /[a-z]/ && s ~ /[A-Z]/))
-    }
-    { name[NR] = $0; key = ""; rest = $0
-      while (match(rest, /[-_.]/)) {
-        part = substr(rest, 1, RSTART - 1)
-        key = key (random(part) ? "*" : part) substr(rest, RSTART, 1)
-        rest = substr(rest, RSTART + 1)
-      }
-      key = key (random(rest) ? "*" : rest)
-      k[NR] = key; n[key]++ }
-    END { for (i = 1; i <= NR; i++) print ((n[k[i]] > 1) ? k[i] : name[i]) "\t" name[i] }'
-}
-
-scan_tmp() {
-  wanted tmp || return 0
-  progress "scanning $TMP_ROOT ..."
-  me=$(id -u)
-  # Only what this user owns: anything else cannot be deleted from here.
-  #
-  # TODO(claude): undecided: whether entries owned by other users are listed.
-  # Left out for now.
-  entries=$(find "$TMP_ROOT/" -mindepth 1 -maxdepth 1 -user "$me" 2>/dev/null | sed 's|.*/||' | sort |
-    grep -v -e '^tmux-' -e '^\.X11-unix$' -e '^pnpm-store-operation-locks-' -e "^claude-$me\$")
-  add_entries tmp on "$TMP_ROOT" <<EOF
-$(printf '%s\n' "$entries" | grep . | tmp_rows | sort -t "$TAB" -k1,1 -s)
-EOF
-  ctmp="$TMP_ROOT/claude-$me"
-  [ -d "$ctmp" ] || return 0
-  # Claude temp is grouped the same way as /tmp. One row per folder, with
-  # tens of thousands of mktemp folders in it, makes a list nobody can use and
-  # a scan that takes minutes.
-  #
-  # TODO(claude): undecided: Claude temp folders whose names differ only by a
-  # random suffix share a row, as /tmp entries do.
-  add_entries ctmp off "$ctmp" <<EOF
-$(find "$ctmp/" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|.*/||' | grep . | tmp_rows | sort -t "$TAB" -k1,1 -s)
-EOF
-  return 0
-}
-
-# Rows of one kind from "<row name><tab><entry>" lines on stdin, grouped by row
-# name, each entry a name inside the folder given. In one pass, because a
-# temp folder can hold tens of thousands of entries.
-add_entries() {
-  out=$(LC_ALL=C awk -F"$TAB" -v OFS="$TAB" -v kind="$1" -v def="$2" -v dir="$3" -v next_id="$NEXT_ID" '
-    $2 == "" { next }
-    $1 != last { if (last != "") print "R", id, kind, kind, "-", last, n, 0, 0, "-", "no", def, "-"
-                 id = "r" (++next_id); last = $1; n = 0 }
-    { n++; print "P", id, dir "/" $2 }
-    END { if (last != "") print "R", id, kind, kind, "-", last, n, 0, 0, "-", "no", def, "-"
-          print "N", next_id }')
-  ROWT="$ROWT$(printf '%s\n' "$out" | sed -n "s/^R$TAB//p")$NL"
-  PATHT="$PATHT$(printf '%s\n' "$out" | sed -n "s/^P$TAB//p")$NL"
-  NEXT_ID=$(printf '%s\n' "$out" | sed -n "s/^N$TAB//p")
-  # Nothing found leaves a bare newline, which every reader skips.
-  return 0
-}
-
 PNPM_STORE=''
 PNPM_ROW=''
 scan_pnpm() {
@@ -465,7 +404,13 @@ scan_pnpm() {
 
 # ── docker ──────────────────────────────────────────────────────────────────
 
+# DOCKER_PLACE is where docker's rows go, from lib/space-disk.sh: "own" for a
+# disk of its own that the OS file can name, a path for the section of the
+# filesystem holding Docker's disk image, or "unknown" when its disk cannot be
+# found. Empty when docker's kinds are not offered on this OS. DOCKER_DOWN says
+# why docker could not be asked, when it could not.
 DOCKER_PLACE=''
+DOCKER_DOWN=''
 DOCKER_TOTAL_KIB=0
 DOCKER_IMAGES_KIB=0
 scan_docker() {
@@ -475,11 +420,9 @@ scan_docker() {
     NOTES="${NOTES}docker is not supported on this OS yet$NL"
     return 0
   }
-  command -v docker >/dev/null 2>&1 || { DOCKER_PLACE=''; NOTES="${NOTES}docker is not installed$NL"; return 0; }
+  command -v docker >/dev/null 2>&1 || { DOCKER_DOWN='docker is not installed'; return 0; }
   progress 'asking docker ...'
-  # TODO(claude): undecided: what is shown when docker cannot be reached. For
-  # now the docker kinds are left out and a note says why.
-  docker info >/dev/null 2>&1 || { DOCKER_PLACE=''; NOTES="${NOTES}docker is not reachable$NL"; return 0; }
+  docker info >/dev/null 2>&1 || { DOCKER_DOWN='docker is not reachable'; return 0; }
 
   totals=$(docker system df --format "{{.Type}}$TAB{{.Size}}" 2>/dev/null)
   while IFS="$TAB" read -r type size; do
@@ -577,7 +520,7 @@ measure() {
   # Each filesystem row's paths, in row order.
   rowpaths=$(printf '%s\n--\n%s' "$ROWT" "$PATHT" | LC_ALL=C awk -F"$TAB" '
     $0 == "--" { part = 1; next }
-    part != 1 { if ($2 ~ /^(rust|nm|pnpm|cache|tmp|ctmp)$/) fs[$1] = 1; next }
+    part != 1 { if ($2 ~ /^(rust|nm|pnpm|cache)$/) fs[$1] = 1; next }
     ($1 in fs) { print }')
   # One du over every path, counting each hard link, since a du that counts a
   # file once counts it under whichever path it met first. The links found
@@ -627,7 +570,7 @@ measure() {
     $0 == "--" { part++; next }
     part == 0 { if ($1 == "ml") ml[$2] = $3; else if ($1 == "in") inside[$2] = $3; else if ($1 == "size") size[$2] = $3; next }
     $1 == "" { next }
-    $2 ~ /^(rust|nm|cache|tmp|ctmp|pnpm)$/ {
+    $2 ~ /^(rust|nm|cache|pnpm)$/ {
       $7 = size[$1] + 0
       if ($1 == pnpm) $8 = single + 0
       else { own = $7 - ml[$1] + inside[$1]; if (own < 0) own = 0; $8 = own }
@@ -645,22 +588,21 @@ place_rows() {
   # Each filesystem row's first path, and docker's place when it is a path.
   where=$(printf '%s\n--\n%s' "$ROWT" "$PATHT" | LC_ALL=C awk -F"$TAB" '
     $0 == "--" { part = 1; next }
-    part != 1 { if ($2 ~ /^(rust|nm|pnpm|cache|tmp|ctmp)$/) fs[$1] = 1; next }
+    part != 1 { if ($2 ~ /^(rust|nm|pnpm|cache)$/) fs[$1] = 1; next }
     ($1 in fs) && !seen[$1]++ { print }')
   # Groups with no rows still show, under the disk their folder is on.
-  for k in rust nm cache tmp ctmp pnpm; do
+  for k in rust nm cache pnpm; do
     case $k in
       rust|nm) p=$SCAN_DIR ;;
       cache) p=$(space_cache_dir) ;;
-      tmp|ctmp) p=$TMP_ROOT ;;
       pnpm) p=${PNPM_STORE:-$HOME} ;;
     esac
     [ -e "$p" ] || p=$HOME
     where="$where${NL}_$k$TAB$p"
   done
   case "$DOCKER_PLACE" in
-    ''|own) ;;
-    *) where="$where${NL}_docker$TAB$DOCKER_PLACE" ;;
+    ''|own|unknown) ;;
+    *) [ -n "$DOCKER_DOWN" ] || where="$where${NL}_docker$TAB$DOCKER_PLACE" ;;
   esac
   where=${where#"$NL"}
   ids=$(printf '%s\n' "$where" | cut -f1)
@@ -701,8 +643,6 @@ place_rows() {
       if [ -n "$special" ]; then
         head="$special · $(human "$used") used"; short=${special%% · *}
       else
-        # TODO(claude): undecided: the wording of a header for a disk with no
-        # special name. Its mount point and filesystem type for now.
         head="$mount · ${fst:-disk} · $(human "$used") used"; short=$mount
       fi
     fi
@@ -711,9 +651,22 @@ place_rows() {
 $(printf '%s\n' "$placed" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" '$1 == "S" { print $2, $3, $4 }')
 EOF
 
-  if [ "$DOCKER_PLACE" = own ]; then
-    SECTT="${SECTT}sd$TAB-$TAB-$TAB$DOCKER_TOTAL_KIB$TAB$(space_docker_label "$DOCKER_TOTAL_KIB")${TAB}Docker disk$NL"
-    PLACES="${PLACES}_docker${TAB}sd$NL"
+  # Docker's own section: a disk the OS file names, a disk nobody could find
+  # (headed only with Docker's own total, since nothing else is known), or
+  # docker not answering (headed "Docker", with the reason where its rows go).
+  #
+  # TODO(claude): undecided: the header when docker cannot be reached. Just
+  # "Docker" for now, with no frees line, since nothing in it can be ticked.
+  if [ -n "$DOCKER_PLACE" ]; then
+    dhead=''
+    if [ -n "$DOCKER_DOWN" ]; then dhead=Docker; dshort=Docker
+    elif [ "$DOCKER_PLACE" = own ]; then dhead=$(space_docker_label "$DOCKER_TOTAL_KIB"); dshort='Docker disk'
+    elif [ "$DOCKER_PLACE" = unknown ]; then dhead="Docker · $(human "$DOCKER_TOTAL_KIB") used"; dshort=Docker
+    fi
+    if [ -n "$dhead" ]; then
+      SECTT="${SECTT}sd$TAB-$TAB-$TAB$DOCKER_TOTAL_KIB$TAB$dhead$TAB$dshort$NL"
+      PLACES="${PLACES}_docker${TAB}sd$NL"
+    fi
   fi
 
   ROWT=$(printf '%s\n--\n%s' "$PLACES" "$ROWT" | LC_ALL=C awk -F"$TAB" -v OFS="$TAB" '
@@ -726,7 +679,7 @@ EOF
 
 # ── the list, after every key ───────────────────────────────────────────────
 
-GROUP_ORDER='rustwt rustmain nmwt nmmain pnpm cache tmp ctmp img ctr'
+GROUP_ORDER='rustwt rustmain nmwt nmmain pnpm cache img ctr'
 group_name() {
   case "$1" in
     rustwt) GNAME='Rust builds in worktrees' ;;
@@ -735,8 +688,6 @@ group_name() {
     nmmain) GNAME='node_modules outside worktrees' ;;
     pnpm) GNAME='pnpm store' ;;
     cache) GNAME='caches' ;;
-    tmp) GNAME=/tmp ;;
-    ctmp) GNAME='Claude temp' ;;
     img) GNAME=images ;;
     ctr) GNAME='stopped containers' ;;
   esac
@@ -749,9 +700,8 @@ group_scanned() {
     nm*) wanted nm ;;
     pnpm) wanted pnpm ;;
     cache) wanted cache ;;
-    tmp|ctmp) wanted tmp ;;
-    img) wanted img && [ -n "$DOCKER_PLACE" ] ;;
-    ctr) wanted ctr && [ -n "$DOCKER_PLACE" ] ;;
+    img) wanted img && [ -n "$DOCKER_PLACE" ] && [ -z "$DOCKER_DOWN" ] ;;
+    ctr) wanted ctr && [ -n "$DOCKER_PLACE" ] && [ -z "$DOCKER_DOWN" ] ;;
   esac
 }
 
@@ -810,12 +760,11 @@ EOF
       n=0 f=0
       eval "n=\$N_$rid f=\$F_$rid"
       eval "L_$rid=0 H_$rid=0 D_$rid=-"
-      # TODO(claude): undecided: how a namespace row with only some of its
-      # images in use is shown. It stays tickable, its held images are left
-      # out of what it removes and frees, and its detail counts them; only a
-      # row whose every image is held is protected.
+      # A row whose every image is held is protected. One with only some of
+      # them held stays tickable, leaves those out of what it removes and
+      # frees, and its detail counts them.
       if [ "$f" -eq "$n" ]; then block_op "$rid"; eval "D_$rid='in use by a container'"
-      elif [ "$f" -gt 0 ]; then eval "D_$rid='$f of $n in use by a container'"
+      elif [ "$f" -gt 0 ]; then eval "D_$rid='$f of $n in use'"
       fi
       if picker_ticked "$rid"; then eval "L_$rid=\$U_$rid H_$rid=\$((U_$rid + S_$rid))"; fi
     done
@@ -865,9 +814,6 @@ EOF
     [ -n "$id" ] || continue
     gid="g$sect$grp"
     # The footer's "N selected" counts ticked rows, open or closed.
-    #
-    # TODO(claude): undecided: what "N selected" counts. Ticked rows for now;
-    # it could count ticked lines on screen, or items.
     if has "$id" "$BLOCKED"; then st=skip
     elif has "$id" "$SELECTED"; then st=on; PICKED=$((PICKED + 1))
     else st=off
@@ -901,6 +847,12 @@ EOF
     [ -n "$sid" ] || continue
     sect_lines=''
     sl=0; sh=0
+    # Docker not answering: its section says why, in place of its rows.
+    if [ "$sid" = sd ] && [ -n "$DOCKER_DOWN" ]; then
+      ROWS="${ROWS}L$sid${TAB}label$TAB$header${NL}N$sid${TAB}note$TAB$DOCKER_DOWN$NL"
+      PICKER_LABELS="${PICKER_LABELS}L$sid N$sid "
+      continue
+    fi
     for g in $GROUP_ORDER; do
       gid="g$sid$g"
       members=" " gl=0 gh=0 gany=no gi=0 gs=0
@@ -946,16 +898,14 @@ EOF
 # The name column is what the terminal's width leaves after the other columns,
 # never under 20. The detail column is counted among them at the width of the
 # longest detail, so the numbers never move as details come and go.
-#
-# TODO(claude): undecided: whether the detail column is given room before the
-# name column takes the rest. With no room for it, detail would start at the
-# terminal's edge and never show; with room, names are cut sooner.
 DETAIL_W=0
 detail_width() {
   DETAIL_W=$(printf '%s' "$ROWT" | LC_ALL=C awk -F"$TAB" '$9 != "-" && length($9) > w { w = length($9) } END { print w + 0 }')
   if [ -n "$IMGT" ]; then
     n=$(printf '%s' "$IMGT" | grep -c .)
-    w=${#n}; w=$((w * 2 + 26))
+    # "N of M in use", or "in use by a container", whichever is longer.
+    w=${#n}; w=$((w * 2 + 11))
+    [ "$w" -lt 21 ] && w=21
     [ "$w" -gt "$DETAIL_W" ] && DETAIL_W=$w
   fi
   return 0
@@ -970,9 +920,6 @@ name_width() {
 
 # With no terminal there is no width to fit, so --plan gives the name column
 # the longest name and cuts nothing.
-#
-# TODO(claude): undecided: how wide --plan's name column is without a terminal.
-# The longest name for now; a terminal's width when there is one.
 plan_name_width() {
   [ -t 1 ] && return 0
   NAME_W=$(printf '%s' "$ROWS" | LC_ALL=C awk -F"$TAB" '
@@ -997,10 +944,10 @@ picker_line() {
   IFS="$TAB" read -r id type name items size frees state extra <<EOF
 $2
 EOF
-  if [ "$type" = label ]; then
-    printf '%b%s%b\n' "$BOLD" "$name" "$RESET"
-    return 0
-  fi
+  case "$type" in
+    label) printf '%b%s%b\n' "$BOLD" "$name" "$RESET"; return 0 ;;
+    note) printf '         %b%s%b\n' "$DIM" "$name" "$RESET"; return 0 ;;
+  esac
   name_width
   if [ "$type" = group ]; then mark=$extra; detail=''; else mark=' '; detail=$extra; name="    $name"; fi
   [ "$detail" = - ] && detail=''
@@ -1071,6 +1018,7 @@ $line
 EOF
     case "$type" in
       label) label=$line; continue ;;
+      note) continue ;;
       group) [ "$state" = on ] || [ "$state" = some ] || continue ;;
       row) [ "$state" = on ] || continue ;;
     esac
@@ -1104,7 +1052,7 @@ EOF
 now() { date '+%Y-%m-%dT%H:%M:%S%z'; }
 log_line() { printf '%s\t%s\t%s\t%s\n' "$(now)" "$1" "$2" "$3" >> "$LOG_FILE"; }
 
-REMOVE_ORDER='ctr img nm rust cache tmp ctmp pnpm'
+REMOVE_ORDER='ctr img nm rust cache pnpm'
 
 # What will be removed, one line per action in the order it happens:
 #   verb, row, target. Verbs: rmc a container, rmi an image, del a path, run a
@@ -1206,7 +1154,6 @@ parse_args() {
       --node-modules) KINDS="${KINDS}nm " ;;
       --pnpm) KINDS="${KINDS}pnpm " ;;
       --caches) KINDS="${KINDS}cache " ;;
-      --tmp) KINDS="${KINDS}tmp " ;;
       --docker-containers) KINDS="${KINDS}ctr " ;;
       --docker-images) KINDS="${KINDS}img " ;;
       --docker) KINDS="${KINDS}ctr img " ;;
@@ -1223,14 +1170,13 @@ parse_args() {
     esac
     shift
   done
-  [ "$KINDS" = ' ' ] && KINDS=' rust nm pnpm cache tmp ctr img '
+  [ "$KINDS" = ' ' ] && KINDS=' rust nm pnpm cache ctr img '
   SCAN_DIR=$(cd "${SCAN_DIR:-.}" && pwd -P)
 }
 
 scan() {
   scan_builds
   scan_caches
-  scan_tmp
   scan_pnpm
   scan_docker
   measure
@@ -1250,8 +1196,7 @@ main() {
     echo "space: the per-OS libraries are not beside it in $HERE/../lib; install.sh links them from home/<os>/lib" >&2
     exit 64
   done
-  # TODO(claude): undecided: what counts as having a terminal. Both stdin
-  # (keys) and stdout (the picker) must be one for now.
+  # A terminal means both stdin (the keys) and stdout (the picker).
   if [ "$PLAN_ONLY" = false ] && { ! [ -t 0 ] || ! [ -t 1 ]; }; then
     echo "space: no terminal to pick from; use --plan to print the list" >&2
     exit 64

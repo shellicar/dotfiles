@@ -10,7 +10,8 @@
 #
 # Needs pnpm on PATH. A missing pnpm is an error, exit 64, never a skip.
 # Exit 0 when the behaviour holds, 1 when it does not; the verdict is the one
-# line on stdout, the evidence goes to stderr. ./test.sh does not run it.
+# line on stdout, and the evidence goes to stderr only when the behaviour does
+# not hold or cannot be tested. ./test.sh does not run it.
 #
 # It touches only the folder it makes with mktemp: the store (--store-dir on
 # every pnpm call), HOME, the XDG folders and TMPDIR all point inside it, and
@@ -33,9 +34,14 @@ STORE="$ROOT/store"
 
 VERSION=$(cd "$ROOT" && pnpm --version 2>/dev/null) || VERSION=unknown
 
-# TODO(claude): undecided: the evidence (link counts, store paths, prune output) always goes to stderr. Printed on every run for now, rather than only on failure or behind a flag.
-say() { printf '%s\n' "$*" >&2; }
+# The evidence (link counts, store paths, prune output) is kept and printed
+# only when the behaviour does not hold or cannot be tested, the way
+# tests/sync/run.sh is quiet on success. The verdict is always printed.
+EVIDENCE="$ROOT/evidence"
+: > "$EVIDENCE"
+say() { printf '%s\n' "$*" >> "$EVIDENCE"; }
 verdict() { # <exit status> <line>
+  [ "$1" -eq 0 ] || sed 's/^/  /' "$EVIDENCE" >&2
   printf 'pnpm %s: %s\n' "$VERSION" "$2"
   exit "$1"
 }

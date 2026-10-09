@@ -29,8 +29,6 @@ mkdir -p "$HOME"
 
 WORK=$(cd "$WORK" && pwd -P)
 SCAN_DIR=$WORK
-TMP_ROOT=$WORK/tmp
-mkdir -p "$TMP_ROOT"
 C=$WORK/cache
 space_cache_dir() { printf '%s\n' "$C"; }
 rclone() { :; }

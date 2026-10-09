@@ -9,8 +9,10 @@
 # none of that could be tried where space was written. So the docker kinds are
 # not offered on Linux rather than placed on a guessed disk.
 
-# Where docker's rows go: "own" for a section of their own, a path for the
-# section of the filesystem holding it. Fails when docker is not supported.
+# Where docker's rows go: "own" for a disk of their own that this file can
+# name, a path for the section of the filesystem holding Docker's disk image,
+# or "unknown" when that disk cannot be found. Fails when docker is not
+# supported.
 space_docker_where() { return 1; }
 
 # The header of docker's own section, given Docker's total in KiB.

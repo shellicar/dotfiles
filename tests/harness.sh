@@ -20,10 +20,6 @@ NL='
 # relative to its own path, and a case that sources the command runs with $0
 # set to the case, where that path does not lead to the library. The path
 # below is for the linter, which reads it from the case's directory.
-#
-# TODO(claude): undecided: where the picker library lives. Its own file in
-# home/common/lib, found by the cases through this line; the alternative is a
-# section of git-common.sh, which every case already sources.
 # shellcheck source=../../home/common/lib/picker.sh
 . "$REPO/home/common/lib/picker.sh"
 
@@ -45,6 +41,16 @@ fail() {
   printf '%s\n' "$1" >&2
   : > "$FAILED"
   exit 1
+}
+
+# For a case that cannot run on this machine, such as one needing a kind of
+# filesystem this OS does not have: says why and ends the case, which run.sh
+# then counts as skipped rather than passed. Only for what the machine lacks;
+# anything the code gets wrong is a fail.
+skip() {
+  printf '%s\n' "$1"
+  : > "$WORK/skipped"
+  exit 0
 }
 
 # A file, not a variable: the code under test calls git inside subshells, and a

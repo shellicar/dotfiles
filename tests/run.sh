@@ -11,6 +11,7 @@ export TESTS REPO
 
 failed=0
 ran=0
+skipped=0
 
 for case_file in "$TESTS"/cases/*.sh; do
   [ -f "$case_file" ] || continue
@@ -26,9 +27,16 @@ for case_file in "$TESTS"/cases/*.sh; do
   # runs in a subshell, where fail's exit ends the subshell and nothing else.
   # fail leaves this behind so the failure cannot be swallowed.
   [ -f "$work/failed" ] && status=1
+  # A case that could not run here says why, and is neither a pass nor a fail.
+  skip=no
+  [ "$status" -eq 0 ] && [ -f "$work/skipped" ] && skip=yes
   rm -rf "$work"
 
-  if [ "$status" -ne 0 ]; then
+  if [ "$skip" = yes ]; then
+    skipped=$((skipped + 1))
+    printf 'SKIP %s\n' "$name"
+    printf '%s\n' "$out" | sed 's/^/  /'
+  elif [ "$status" -ne 0 ]; then
     failed=$((failed + 1))
     printf 'FAIL %s\n' "$name"
     printf '%s\n' "$out" | sed 's/^/  /'
@@ -41,5 +49,14 @@ if [ "$failed" -ne 0 ]; then
   printf '\ntests: %d of %d FAILED\n' "$failed" "$ran"
   exit 1
 fi
-printf 'tests: %d passed\n' "$ran"
+# Skipped cases are named above and counted after the passes, so the line
+# still starts "tests: N passed" and N is only what ran.
+#
+# TODO(claude): undecided: how skipped cases show in the verdict line.
+# "tests: N passed, M skipped" for now, and nothing extra when none are.
+if [ "$skipped" -ne 0 ]; then
+  printf 'tests: %d passed, %d skipped\n' "$((ran - skipped))" "$skipped"
+else
+  printf 'tests: %d passed\n' "$ran"
+fi
 exit 0
