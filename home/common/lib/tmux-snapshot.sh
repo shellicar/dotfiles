@@ -5,9 +5,9 @@
 #
 # A snapshot records, per pane, the session/window/pane identity, the exact
 # window layout, the cwd, the foreground command, and an allowlisted launcher
-# (when the pane is running one). No user option is saved or set. Restore is
-# plan-then-execute: plan_restore computes every step against
-# the live server into PLAN, and the dry run (describe_plan) and --apply
+# (when the pane is running one). No window or pane user option is saved, and
+# restore sets none. Restore is plan-then-execute: plan_restore computes every
+# step against the live server into PLAN, and the dry run (describe_plan) and --apply
 # (execute_plan) both read that same PLAN, so the preview cannot diverge from
 # what runs.
 #

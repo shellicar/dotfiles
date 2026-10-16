@@ -170,9 +170,9 @@ snap_line() {
 }
 
 # A pane record in the snapshot format, ended by RS and a newline: session,
-# window index, window name, layout, pane index, cwd, command, launcher. Given
-# more fields, it writes them too, as a file saved with the user options held
-# them (@title, @colour, @state, @role, @status).
+# window index, window name, layout, pane index, cwd, command, launcher. Any
+# further arguments become further fields, which is how a case builds a record
+# in the older form that also held @title, @colour, @state, @role and @status.
 snap_record() {
   local IFS
   IFS=$FUS
