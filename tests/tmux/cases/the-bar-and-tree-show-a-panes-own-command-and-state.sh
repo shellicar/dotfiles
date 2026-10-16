@@ -10,6 +10,12 @@ set -u
 # shellcheck source=../lib.sh
 . /case/lib.sh
 
+# A tmux client counts as UTF-8 only when the first of LC_ALL, LC_CTYPE and LANG
+# that is set names UTF-8 (or it is given -u); otherwise what it prints has every
+# non-ASCII character replaced with _. The values compared here are emoji and …,
+# so LC_ALL, the one checked first, is set.
+export LC_ALL=C.UTF-8
+
 new_session main edit /work/a
 settle
 
