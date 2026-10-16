@@ -197,18 +197,24 @@ that differ on the two sides, and `keep-local` / `keep-remote`. Run it after
 changing `azure-files-sync` or `home/common/lib/azure-files-sync.sh`. A missing
 rclone exits 64; it never skips.
 
-`tests/tmux/run.sh` tests `tmux-snapshot` against a real tmux, and is not part
-of `./test.sh` either. It needs docker: each case runs in a fresh container
+`tests/tmux/run.sh` tests `tmux-snapshot` and parts of the tmux config against
+a real tmux, and is not part of `./test.sh` either. It needs docker: each case runs in a fresh container
 built from `tests/tmux/Dockerfile` (alpine with tmux, no Node), with the repo
 mounted read-only, so the servers it starts and kills are never yours. It
 prints the tmux version it ran against. It covers save, kill and restore round
 trips, sessions named `""`, names holding `:` or `.`, a newline in a pane's
 cwd or `@status` (pane records end with the ASCII record separator, not a
 newline), a US or RS inside a value (saved as `_`), the `@snapshot-error`
-mark and the status bar segment, and the old JSON files being left alone. The
+mark and the status bar segment, and the old JSON files being left alone. For
+the config, it covers the `pane-title-changed` hook (that it fires for
+`select-pane -T` and for an OSC 2 title, and that its `tmux set` reaches the
+server that fired it) and the status bar and choose-tree formats that read
+`@pane-cmd` and `@pane-state`. The hook's process lookup is not covered: the
+container's BusyBox and `/proc` are not what it runs against. The
 unit cases in `tests/cases/` fake tmux with `tests/fake-tmux.sh`; anything about
 how tmux itself treats an argument belongs here instead. Run it after changing
-`tmux-snapshot` or `home/common/lib/tmux-snapshot.sh`. A missing docker, or an
+`tmux-snapshot`, `home/common/lib/tmux-snapshot.sh`, `home/common/.tmux.conf`
+or a `home/<os>/.tmux.pane-cmd.conf`. A missing docker, or an
 image that will not build, exits 64; it never skips.
 
 A case in `tests/cases/` builds no repository. It sources the library, replaces
