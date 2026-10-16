@@ -1,0 +1,57 @@
+#!/bin/sh
+# A version 2 snapshot whose records carry five more fields after the launcher
+# (@title, @colour, @state, @role, @status, as saves once wrote them) restores
+# the layout as saved, and sets none of the five.
+set -u
+# The path exists only inside the container, where run.sh mounts it.
+# shellcheck source=../lib.sh
+. /case/lib.sh
+
+US=$(printf '\037')
+RS=$(printf '\036')
+
+new_session main edit /work/a
+tm split-window -h -t main:0 -c /work/b
+tm new-window -d -t main:3 -n logs -c /work/c
+tm split-window -v -t main:3 -c /work/a
+settle
+before=$(state)
+
+run -L "$L" save || fail "save failed"
+# The records rewritten with the five fields added, each one set, a newline in
+# @status, and the last pane's @status empty so its record ends in US.
+old=$SNAP/old.snap
+{
+  sed -n 1,2p "$SNAP/current.snap"
+  sed 1,2d "$SNAP/current.snap" | awk -v RS="$RS" -v us="$US" '
+    { sub(/^\n/, "") }
+    $0 != "" { n++; rec[n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        st = (i == n) ? "" : "tail\n-f"
+        printf "%s%sBuild logs%scolour33%sbusy%swatcher%s%s\036\n", rec[i], us, us, us, us, us, st
+      }
+    }'
+} > "$old"
+mv "$old" "$SNAP/current.snap"
+fields=$(sed 1,2d "$SNAP/current.snap" | awk -v RS="$RS" -F "$US" '{ sub(/^\n/, "") } NF { print NF }' | sort -u)
+[ "$fields" = 13 ] || fail "the rewritten records do not all have 13 fields: $fields"
+grep -q "${US}${RS}\$" "$SNAP/current.snap" || fail "no rewritten record ends in an empty @status"
+ok "the snapshot holds 13-field records, the last ending in an empty @status"
+
+tm kill-server
+run restore-server "$L" --apply || fail "restore of the old format failed"
+settle
+same_state "$before" "the rebuilt server matches the saved one"
+
+for w in main:0 main:3; do
+  [ -z "$(tm display -p -t "$w" '#{@title}#{@colour}#{@state}')" ] || fail "a window option was set on $w"
+  for p in 0 1; do
+    [ -z "$(tm display -p -t "$w.$p" '#{@role}#{@status}')" ] || fail "a pane option was set on $w.$p"
+  done
+done
+ok "none of the five options was set"
+tm list-windows -a -F '#{window_index}' | grep -qx 999999 && fail "a parked window was left behind"
+ok "no parked window left"
+
+echo 'PASS a-snapshot-with-the-old-user-option-fields-restores-without-them'

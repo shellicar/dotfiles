@@ -4,9 +4,9 @@
 # the arguments into LABEL, LABEL_SET, ALL and APPLY and calls tmux_snapshot_main.
 #
 # A snapshot records, per pane, the session/window/pane identity, the exact
-# window layout, the cwd, the foreground command, an allowlisted launcher (when
-# the pane is running one), and the five user options the status bar renders
-# from. Restore is plan-then-execute: plan_restore computes every step against
+# window layout, the cwd, the foreground command, and an allowlisted launcher
+# (when the pane is running one). No user option is saved or set. Restore is
+# plan-then-execute: plan_restore computes every step against
 # the live server into PLAN, and the dry run (describe_plan) and --apply
 # (execute_plan) both read that same PLAN, so the preview cannot diverge from
 # what runs.
@@ -65,7 +65,7 @@ clean_format() { printf '#{s/[%s%s]/_/:%s}' "$US" "$RS" "$1"; }
 # RS. Every free-text field goes through clean_format; the indexes, the layout
 # and the pid are tmux's own and cannot hold either character. pane_pid is for
 # launcher detection and is not written to the snapshot.
-PANE_FORMAT="$(clean_format session_name)$US#{window_index}$US$(clean_format window_name)$US#{window_layout}$US#{pane_index}$US$(clean_format pane_current_path)$US$(clean_format pane_current_command)$US$(clean_format @title)$US$(clean_format @colour)$US$(clean_format @state)$US$(clean_format @role)$US$(clean_format @status)$US#{pane_pid}$RS"
+PANE_FORMAT="$(clean_format session_name)$US#{window_index}$US$(clean_format window_name)$US#{window_layout}$US#{pane_index}$US$(clean_format pane_current_path)$US$(clean_format pane_current_command)$US#{pane_pid}$RS"
 
 note() { printf 'tmux-snapshot: %s\n' "$*" >&2; }
 
@@ -120,7 +120,7 @@ us_line() {
 
 # ── pane records ─────────────────────────────────────────────────────────────
 #
-# A pane's cwd and its user options can hold newlines (session and window names
+# A pane's cwd can hold newlines (session and window names
 # cannot: tmux refuses them), so pane data is never read line by line. Each pane
 # is a record: its fields separated by US, ended by RS and a newline. Values are
 # kept exactly as tmux gives them, nothing escaped.
@@ -174,9 +174,15 @@ count_records() { # <records>
 # formatting a stored epoch, takes different flags on GNU and BSD); then one
 # record per pane, as above: fields separated by US in the order parse_pane
 # reads them, ended by RS and a newline. Any field may be empty, the last
-# (@status) included, and a cwd or user option may hold newlines. A US or RS
-# that was in a value is saved as '_' (clean_format). A file whose
-# last record has no RS was cut short and is refused.
+# (the launcher) included, and a cwd may hold newlines. A US or RS that was in
+# a value is saved as '_' (clean_format). A file whose last record has no RS
+# was cut short and is refused.
+#
+# A version 2 file written before the user options were dropped holds five
+# more fields after the launcher (@title, @colour, @state, @role, @status).
+# parse_pane reads the first eight fields and ignores the rest, so those files
+# restore with the options unset. A field added after the launcher would read
+# @title out of such a file, so adding one needs a new version line.
 # The JSON files an earlier version of this command wrote (current.json,
 # previous.json, .writing.*.json) are never read, written, renamed or deleted.
 
@@ -263,8 +269,12 @@ snapshot_panes() { # <file>
 }
 
 # Splits one pane record into P_* variables. A record ending in US (an empty
-# @status) splits one field short, so a missing field reads as empty.
+# launcher) splits one field short, so a missing field reads as empty. Fields
+# after the eighth are ignored (see the format above).
 # Fails for a record with no window index, which no pane has.
+# TODO(claude): undecided: whether the format without the user options gets a
+# new version line. For now it stays 'tmux-snapshot 2' and old records are
+# told apart by nothing: their extra fields are simply not read.
 parse_pane() { # <record>
   local IFS
   IFS=$US
@@ -273,8 +283,7 @@ parse_pane() { # <record>
   set -- $1
   set +f
   P_SESSION=${1-} P_WIDX=${2-} P_WNAME=${3-} P_LAYOUT=${4-} P_PIDX=${5-} P_PATH=${6-}
-  P_CMD=${7-} P_LAUNCHER=${8-} P_TITLE=${9-} P_COLOUR=${10-} P_STATE=${11-}
-  P_ROLE=${12-} P_STATUS=${13-}
+  P_CMD=${7-} P_LAUNCHER=${8-}
   [ -n "$P_WIDX" ]
 }
 
@@ -581,10 +590,9 @@ pane_from_row() { # <list-panes record>, for panes_from_rows
   set +f
   unset IFS
   [ -n "${2-}" ] || return 0
-  # Fields 1-12 as in PANE_FORMAT, then the pid.
-  launcher=$(detect_launcher "${13-}")
-  us_record "${1-}" "$2" "${3-}" "${4-}" "${5-}" "${6-}" "${7-}" "$launcher" \
-    "${8-}" "${9-}" "${10-}" "${11-}" "${12-}"
+  # Fields 1-7 as in PANE_FORMAT, then the pid.
+  launcher=$(detect_launcher "${8-}")
+  us_record "${1-}" "$2" "${3-}" "${4-}" "${5-}" "${6-}" "${7-}" "$launcher"
 }
 
 # A readable tree of what was captured: session, window, panes, each pane with
@@ -780,18 +788,12 @@ build_pane() { # <record>
       die "restore stopped: cannot create window $(show_name "$a"):$b"
     wid=${out%%"$US"*}
     pane=${out#*"$US"}
-    # Window-scope labels, shared by the window's panes, from the first.
-    [ -n "$P_TITLE" ] && must set-option -w -t "$wid" @title "$P_TITLE"
-    [ -n "$P_COLOUR" ] && must set-option -w -t "$wid" @colour "$P_COLOUR"
-    [ -n "$P_STATE" ] && must set-option -w -t "$wid" @state "$P_STATE"
     first=0
   else
     pane=$(ts_tmux split-window -f -t "$wid" -c "$P_PATH" -P -F '#{pane_id}') ||
       die "restore stopped: cannot add pane $P_PIDX to window $(show_name "$a"):$b"
   fi
   must select-layout -t "$wid" "$P_LAYOUT"
-  [ -n "$P_ROLE" ] && must set-option -p -t "$pane" @role "$P_ROLE"
-  [ -n "$P_STATUS" ] && must set-option -p -t "$pane" @status "$P_STATUS"
   [ -n "$P_LAUNCHER" ] && launches="$launches$(us_record "$pane" "$P_PATH" "$P_LAUNCHER")$NL"
   return 0
 }
