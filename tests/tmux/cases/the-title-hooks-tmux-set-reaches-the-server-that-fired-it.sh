@@ -18,7 +18,8 @@ settle
 sed 's/p=#{pane_pid};.*\[ -n "$c" \] && tmux set -p -t /p=#{pane_pid}; g=$p; c=claude; [ -n "$c" ] \&\& tmux set -p -t /' \
   /repo/home/linux/.tmux.pane-cmd.conf > /work/hook.conf
 grep -qF 'g=$p; c=claude; [ -n "$c" ] && tmux set -p -t "#{pane_id}" @pane-cmd "$c"' /work/hook.conf || { sed 's/^/    /' /work/hook.conf; fail "the lookup was not replaced"; }
-grep -q '/proc' /work/hook.conf && fail "the replaced hook still reads /proc"
+# Only the run-shell line: the file's comment mentions /proc too.
+grep '^ *run-shell ' /work/hook.conf | grep -q '/proc' && fail "the replaced hook still reads /proc"
 grep -qF 'tmux set -pu -t "#{pane_id}" @pane-state' /work/hook.conf || fail "the replaced hook lost its @pane-state unset"
 tm source-file /work/hook.conf || fail "the replaced hook does not load"
 ok "the hook loads with its lookup replaced"
