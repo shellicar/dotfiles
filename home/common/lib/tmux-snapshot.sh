@@ -30,6 +30,9 @@ RS=$(printf '\036') # ends every pane record, so a value can hold a newline
 NL='
 '
 SNAP_HEADER='tmux-snapshot 2'
+# Still 2 after the user options left the pane record: a record saved with them
+# is not marked as old, and parse_pane does not read its extra fields, so
+# records are never told apart by version.
 PARK=999999 # parking index for the throwaway window new-session spawns
 
 # The launchers restore re-runs bare (no args): a pane whose process tree runs
@@ -272,9 +275,6 @@ snapshot_panes() { # <file>
 # launcher) splits one field short, so a missing field reads as empty. Fields
 # after the eighth are ignored (see the format above).
 # Fails for a record with no window index, which no pane has.
-# TODO(claude): undecided: whether the format without the user options gets a
-# new version line. For now it stays 'tmux-snapshot 2' and old records are
-# told apart by nothing: their extra fields are simply not read.
 parse_pane() { # <record>
   local IFS
   IFS=$US
