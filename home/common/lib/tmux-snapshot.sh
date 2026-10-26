@@ -185,7 +185,7 @@ count_records() { # <records>
 # more fields after the launcher (@title, @colour, @state, @role, @status).
 # parse_pane reads the first eight fields and ignores the rest, so those files
 # restore with the options unset. A field added after the launcher would read
-# @title out of such a file, so adding one needs a new version line.
+# @title out of such a file.
 # The JSON files an earlier version of this command wrote (current.json,
 # previous.json, .writing.*.json) are never read, written, renamed or deleted.
 
