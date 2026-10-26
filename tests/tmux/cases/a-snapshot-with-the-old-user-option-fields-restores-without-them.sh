@@ -18,8 +18,11 @@ settle
 before=$(state)
 
 run -L "$L" save || fail "save failed"
-# The records rewritten with the five fields added, each one set, a newline in
-# @status, and the last pane's @status empty so its record ends in US.
+# The records rewritten with the five fields added. The last pane's five are
+# empty, and no pane runs a launcher, so its record ends in six US, the shape
+# most saved records have. The pane before it has the five set and @status
+# empty, so its record ends in one US. The rest have the five set, a newline in
+# @status.
 old=$SNAP/old.snap
 {
   sed -n 1,2p "$SNAP/current.snap"
@@ -28,7 +31,8 @@ old=$SNAP/old.snap
     $0 != "" { n++; rec[n] = $0 }
     END {
       for (i = 1; i <= n; i++) {
-        st = (i == n) ? "" : "tail\n-f"
+        if (i == n) { printf "%s%s%s%s%s%s\036\n", rec[i], us, us, us, us, us; continue }
+        st = (i == n - 1) ? "" : "tail\n-f"
         printf "%s%sBuild logs%scolour33%sbusy%swatcher%s%s\036\n", rec[i], us, us, us, us, us, st
       }
     }'
@@ -36,8 +40,11 @@ old=$SNAP/old.snap
 mv "$old" "$SNAP/current.snap"
 fields=$(sed 1,2d "$SNAP/current.snap" | awk -v RS="$RS" -F "$US" '{ sub(/^\n/, "") } NF { print NF }' | sort -u)
 [ "$fields" = 13 ] || fail "the rewritten records do not all have 13 fields: $fields"
-grep -q "${US}${RS}\$" "$SNAP/current.snap" || fail "no rewritten record ends in an empty @status"
-ok "the snapshot holds 13-field records, the last ending in an empty @status"
+grep -q "${US}${US}${US}${US}${US}${US}${RS}\$" "$SNAP/current.snap" ||
+  fail "no rewritten record ends in an empty launcher and five empty options"
+grep -q "[^${US}]${US}${RS}\$" "$SNAP/current.snap" ||
+  fail "no rewritten record ends in only an empty @status"
+ok "the snapshot holds 13-field records, one ending in six empty fields and one in an empty @status"
 
 tm kill-server
 run restore-server "$L" --apply || fail "restore of the old format failed"
