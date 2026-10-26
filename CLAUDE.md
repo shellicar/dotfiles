@@ -207,11 +207,11 @@ cwd (pane records end with the ASCII record separator, not a newline), a US or
 RS inside a cwd (saved as `_`), the `@snapshot-error` mark and the status bar
 segment, a snapshot whose records still carry `@title`, `@colour`, `@state`,
 `@role` and `@status` (restored without setting them), and the old JSON files
-being left alone. The
-unit cases in `tests/cases/` fake tmux with `tests/fake-tmux.sh`; anything about
-how tmux itself treats an argument belongs here instead. Run it after changing
-`tmux-snapshot` or `home/common/lib/tmux-snapshot.sh`. A missing docker, or an
-image that will not build, exits 64; it never skips.
+being left alone. The unit cases in `tests/cases/` fake tmux with
+`tests/fake-tmux.sh`; anything about how tmux itself treats an argument belongs
+here instead. Run it after changing `tmux-snapshot` or
+`home/common/lib/tmux-snapshot.sh`. A missing docker, or an image that will not
+build, exits 64; it never skips.
 
 A case in `tests/cases/` builds no repository. It sources the library, replaces
 `git` with a shell function backed by a fake commit graph, and asserts on what

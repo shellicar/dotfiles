@@ -7,9 +7,9 @@
 # window layout, the cwd, the foreground command, and an allowlisted launcher
 # (when the pane is running one). No window or pane user option is saved, and
 # restore sets none. Restore is plan-then-execute: plan_restore computes every
-# step against the live server into PLAN, and the dry run (describe_plan) and --apply
-# (execute_plan) both read that same PLAN, so the preview cannot diverge from
-# what runs.
+# step against the live server into PLAN, and the dry run (describe_plan) and
+# --apply (execute_plan) both read that same PLAN, so the preview cannot
+# diverge from what runs.
 #
 # SESSION NAMES. A name is the key that matches a snapshot to the live server
 # (ids are reassigned every time a server starts), and "" is a name tmux allows.
@@ -30,9 +30,9 @@ RS=$(printf '\036') # ends every pane record, so a value can hold a newline
 NL='
 '
 SNAP_HEADER='tmux-snapshot 2'
-# Still 2 after the user options left the pane record: a record saved with them
-# is not marked as old, and parse_pane does not read its extra fields, so
-# records are never told apart by version.
+# Stays 2 for files whose pane records still hold @title, @colour, @state,
+# @role and @status after the launcher: such a file is not marked as old, and
+# parse_pane does not read past the eighth field.
 PARK=999999 # parking index for the throwaway window new-session spawns
 
 # The launchers restore re-runs bare (no args): a pane whose process tree runs
@@ -123,10 +123,10 @@ us_line() {
 
 # ── pane records ─────────────────────────────────────────────────────────────
 #
-# A pane's cwd can hold newlines (session and window names
-# cannot: tmux refuses them), so pane data is never read line by line. Each pane
-# is a record: its fields separated by US, ended by RS and a newline. Values are
-# kept exactly as tmux gives them, nothing escaped.
+# A pane's cwd can hold newlines (session and window names cannot: tmux refuses
+# them), so pane data is never read line by line. Each pane is a record: its
+# fields separated by US, ended by RS and a newline. Values are kept exactly as
+# tmux gives them, nothing escaped.
 
 # One record of fields separated by US.
 us_record() {
