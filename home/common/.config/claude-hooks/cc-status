@@ -1,0 +1,20 @@
+#!/bin/sh
+
+# iTerm2's Claude Code integration adds ten hooks to ~/.claude/settings.json,
+# all calling its own cc-status binary. That file is shared by every machine,
+# and the binary only exists where iTerm2 does, so off the Mac each hook failed
+# with "not found" on nearly every event. Claude Code carries on regardless;
+# this only silences the noise.
+#
+# The condition is the terminal, not the machine: iTerm2 sets LC_TERMINAL, and
+# because it is an LC_* variable tmux and ssh both forward it, where
+# TERM_PROGRAM is overwritten by tmux with its own name. So this is also right
+# in Windows Terminal, in VS Code's terminal, and in a plain Terminal.app.
+#
+# ~/.config/iterm2/cc-status is a symlink iTerm2 makes to the binary inside its
+# app bundle. iTerm2's own health check looks for a literal path in
+# settings.json and may call the integration broken now that the hooks point
+# here; that warning is expected and dismissing it changes nothing.
+[ "${LC_TERMINAL:-}" = iTerm2 ] || exit 0
+
+exec "$HOME/.config/iterm2/cc-status" "$@"
