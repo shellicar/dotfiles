@@ -34,10 +34,9 @@
 exec >/dev/null 2>&1
 
 say() {
-  # TODO(claude): undecided: whether the binding passes #{client_name} so the
-  # message reaches the terminal that pressed the key when several are attached.
-  # Without -c, tmux shows it on the client it judges most recently active,
-  # while the current pane passed in is the one the key was pressed in.
+  # TODO(claude): pass #{client_name} from the binding and -c to
+  # display-message, so several attached terminals each get their own message;
+  # a single client is assumed until then.
   tmux display-message "$1"
   exit 0
 }
@@ -69,9 +68,8 @@ tmux set-option -g @pane-history "$kept"
 
 [ -n "$target" ] || say 'Tab: no earlier pane to go back to'
 
-# TODO(claude): undecided: whether the binding passes #{client_name} so the
-# switch moves the terminal that pressed the key when several are attached.
-# Without -c, tmux switches the client it judges most recently active, which
-# with several terminals attached may not be the one whose pane was passed in.
+# TODO(claude): pass #{client_name} from the binding and -c to switch-client,
+# so several attached terminals each switch on their own; a single client is
+# assumed until then.
 tmux switch-client -t "$target" || say 'Tab: could not switch to the earlier pane'
 exit 0
