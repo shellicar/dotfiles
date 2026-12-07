@@ -29,6 +29,11 @@
   "bicep.suppressedWarnings": [
     "Decompile on paste"
   ],
+  "cSpell.enabledNotifications": {
+    "Average Word Length too Long": false,
+    "Lines too Long": false,
+    "Maximum Word Length Exceeded": false
+  },
   "chat.disableAIFeatures": true,
   "debug.onTaskErrors": "debugAnyway",
   "diffEditor.codeLens": true,
@@ -84,6 +89,7 @@
     "vitest.explorer": "stable",
     "Vue.volar": "stable"
   },
+  "extensions.ignoreRecommendations": true,
   "files.autoSave": "afterDelay",
   "files.autoSaveDelay": 5000,
   "files.eol": "\n",
@@ -96,6 +102,9 @@
   ],
   "git.confirmSync": false,
   "git.openRepositoryInParentFolders": "never",
+  "git.showActionButton": {
+    "sync": false
+  },
   "git.suggestSmartCommit": false,
   "gitlens.telemetry.enabled": false,
   "gitlens.views.formats.commits.label": "${message}",
@@ -115,6 +124,19 @@
   "http.systemCertificates": true,
   "js/ts.inlayHints.parameterNames.enabled": "all",
   "js/ts.updateImportsOnFileMove.enabled": "never",
+  "js/ts.updateImportsOnPaste.enabled": false,
+  "json.schemaDownload.trustedDomains": {
+    "https://anthropic.com": true,
+    "https://developer.microsoft.com/json-schemas/": true,
+    "https://json-schema.org/": true,
+    "https://json.schemastore.org/": true,
+    "https://raw.githubusercontent.com/": true,
+    "https://raw.githubusercontent.com/devcontainers/spec/": true,
+    "https://raw.githubusercontent.com/microsoft/vscode/": true,
+    "https://schemastore.azurewebsites.net/": true,
+    "https://turborepo.dev/schema.json": true,
+    "https://www.schemastore.org/": true
+  },
   "readTime.enabled": true,
   "remote.autoForwardPortsSource": "hybrid",
   "search.quickOpen.includeHistory": false,
@@ -130,8 +152,31 @@
   "terminal.integrated.defaultProfile.osx": "zsh",
   "terminal.integrated.defaultProfile.windows": "Git Bash",
   "terminal.integrated.enableVisualBell": true,
+  "terminal.integrated.profiles.linux": {
+    "bash": {
+      "path": "/usr/bin/bash"
+    },
+    "fish": {
+      "path": "fish"
+    },
+    "pwsh": {
+      "icon": "terminal-powershell",
+      "path": "pwsh"
+    },
+    "tmux": {
+      "icon": "terminal-tmux",
+      "path": "tmux"
+    },
+    "zsh": {
+      "path": "zsh"
+    }
+  },
   "update.showReleaseNotes": false,
+  "workbench.colorTheme": "Dark Modern",
   "workbench.editor.enablePreview": false,
+  "workbench.editorAssociations": {
+    "git-rebase-todo": "default"
+  },
   "workbench.editor.labelFormat": "short",
   "workbench.iconTheme": "material-icon-theme",
   "workbench.startupEditor": "none",
