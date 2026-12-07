@@ -8,9 +8,11 @@
 // ignores the rest, so a single source file serves every machine. The only
 // OS-awareness this tool needs is the destination path.
 //
-// The merge preserves machine-local keys: anything already in the live file but
-// absent from the repo source is left untouched. Dry-run is the default and
-// doubles as a drift view; --apply writes, backing up the live file first.
+// A setting is a top-level key. For every setting the repo defines, the repo's
+// value replaces the live one whole, so an entry inside it that the repo lacks
+// is removed. A setting only the live file has is machine-local: it is left
+// untouched and listed by name. Dry-run is the default and doubles as a drift
+// view; --apply writes, backing up the live file first.
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -34,8 +36,9 @@ const c = {
 function printHelp() {
   console.log(`Usage: sync.mjs [--apply]
 
-Merge the repo VS Code settings into this machine's live settings.json,
-preserving machine-local keys.
+Make every setting the repo defines match the repo in this machine's live
+settings.json. Entries inside such a setting that the repo lacks are removed.
+Settings only the live file has are kept and listed by name.
 
   (no args)        dry-run: show the per-key diff against the live file
   --apply          write the changes (a timestamped backup is made first)
@@ -105,25 +108,18 @@ function sortKeys(value) {
   return value;
 }
 
-function deepMerge(target, source) {
-  const result = { ...target };
-  for (const key of Object.keys(source)) {
-    const sv = source[key];
-    if (sv && typeof sv === 'object' && !Array.isArray(sv)) {
-      result[key] = deepMerge(target[key] ?? {}, sv);
-    } else {
-      result[key] = sv;
-    }
-  }
-  return result;
+// The repo's value replaces the live one whole, per top-level setting.
+function merge(live, source) {
+  return { ...live, ...source };
 }
 
-// Flatten to dotted leaf paths so the diff is per-key, not per-object.
+// Flatten to dotted leaf paths so the diff is per-key, not per-object. An empty
+// object is a leaf, so a setting whose value is {} still shows in the diff.
 function flatten(obj, prefix = '', out = {}) {
   for (const key of Object.keys(obj)) {
     const path = prefix ? `${prefix}.${key}` : key;
     const value = obj[key];
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
+    if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0) {
       flatten(value, path, out);
     } else {
       out[path] = JSON.stringify(sortKeys(value));
@@ -142,22 +138,38 @@ function main() {
   const target = targetPath(os);
   const source = readJson(SOURCE);
   const live = existsSync(target) ? readJson(target) : {};
-  const merged = deepMerge(live, source);
+  const merged = merge(live, source);
 
-  const flatLive = flatten(live);
+  // Only the settings the repo defines are compared; the rest are machine-local.
+  const liveShared = {};
+  for (const key of Object.keys(source)) {
+    if (Object.hasOwn(live, key)) liveShared[key] = live[key];
+  }
+  const flatLive = flatten(liveShared);
   const flatSource = flatten(source);
-  const flatMerged = flatten(merged);
 
   const added = [];
   const changed = [];
-  for (const path of Object.keys(flatMerged).sort()) {
+  const removed = [];
+  for (const path of Object.keys(flatSource).sort()) {
     if (flatLive[path] === undefined) {
-      added.push(`${c.green}+ ${path} = ${flatMerged[path]}${c.reset}`);
-    } else if (flatLive[path] !== flatMerged[path]) {
-      changed.push(`${c.yellow}~ ${path}: ${flatLive[path]} -> ${flatMerged[path]}${c.reset}`);
+      added.push(`${c.green}+ ${path} = ${flatSource[path]}${c.reset}`);
+    } else if (flatLive[path] !== flatSource[path]) {
+      changed.push(`${c.yellow}~ ${path}: ${flatLive[path]} -> ${flatSource[path]}${c.reset}`);
     }
   }
-  const preserved = Object.keys(flatLive).filter((path) => flatSource[path] === undefined);
+  for (const path of Object.keys(flatLive).sort()) {
+    if (flatSource[path] === undefined) {
+      removed.push(`${c.red}- ${path} = ${flatLive[path]}${c.reset}`);
+    }
+  }
+  const local = Object.keys(live)
+    .filter((key) => !Object.hasOwn(source, key))
+    .sort();
+  const printLocal = () => {
+    console.log(`${c.dim}${local.length} machine-local setting(s), left untouched:${c.reset}`);
+    for (const key of local) console.log(`${c.dim}  ${key}${c.reset}`);
+  };
 
   console.log(`${c.bold}VS Code settings sync${c.reset}`);
   console.log(`  os:     ${os}`);
@@ -165,16 +177,17 @@ function main() {
   console.log(`  target: ${target}${existsSync(target) ? '' : `${c.dim} (does not exist yet)${c.reset}`}`);
   console.log('');
 
-  if (added.length === 0 && changed.length === 0) {
+  if (added.length === 0 && changed.length === 0 && removed.length === 0) {
     console.log(`${c.green}Already in sync — no changes.${c.reset}`);
-    console.log(`${c.dim}${preserved.length} machine-local key(s) preserved.${c.reset}`);
+    printLocal();
     return;
   }
 
   for (const line of added) console.log(line);
   for (const line of changed) console.log(line);
+  for (const line of removed) console.log(line);
   console.log('');
-  console.log(`${c.dim}${preserved.length} machine-local key(s) left untouched.${c.reset}`);
+  printLocal();
   console.log('');
 
   if (!apply) {
