@@ -316,12 +316,13 @@ built from `tests/tmux/Dockerfile` (alpine with tmux, no Node), with the repo
 mounted read-only, so the servers it starts and kills are never yours. It
 prints the tmux version it ran against. It covers save, kill and restore round
 trips, sessions named `""`, names holding `:` or `.`, a newline in a pane's
-cwd or `@status` (pane records end with the ASCII record separator, not a
-newline), a US or RS inside a value (saved as `_`), the `@snapshot-error`
-mark and the status bar segment, the old JSON files being left alone, and the
-sweep against a real server (saving a due server, holding a too-new one, the
-throttle across a restart, and the `SNAPSHOT STALE` segment showing, clearing,
-and still rendering after the socket is deleted). The unit cases in
+cwd (pane records end with the ASCII record separator, not a newline), a US or
+RS inside a cwd (saved as `_`), the `@snapshot-error` mark and the status bar
+segment, a snapshot whose records still carry `@title`, `@colour`, `@state`,
+`@role` and `@status` (restored without setting them), the old JSON files
+being left alone, and the sweep against a real server (saving a due server,
+holding a too-new one, the throttle across a restart, and the `SNAPSHOT STALE`
+segment showing, clearing, and still rendering after the socket is deleted). The unit cases in
 `tests/cases/` fake tmux with `tests/fake-tmux.sh`, including the sweep's gate
 logic (first-save hold, throttle with its grace, liveness skip, unset handling);
 anything about how tmux itself treats an argument belongs here instead. Run it

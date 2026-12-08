@@ -1,8 +1,8 @@
 #!/bin/sh
-# A pane whose @status, and one whose cwd, hold US and RS (two of each): the
-# save succeeds with exactly one record per pane, each US and RS saved as '_',
-# and restore rebuilds the server. The cwd saved as '_' names a directory that
-# does not exist, so that pane opens in HOME.
+# A pane whose cwd holds US and RS (two of each): the save succeeds with
+# exactly one record per pane, each US and RS saved as '_', and restore
+# rebuilds the server. The cwd saved as '_' names a directory that does not
+# exist, so that pane opens in HOME.
 set -u
 # The path exists only inside the container, where run.sh mounts it.
 # shellcheck source=../lib.sh
@@ -15,7 +15,6 @@ mkdir -p "$odd" || fail "cannot make a directory with US and RS in its name"
 
 new_session main edit /work/a
 tm split-window -h -t main:0 -c "$odd"
-tm set-option -p -t main:0.0 @status "a${RSC}b${USC}c${RSC}d${USC}e"
 tm new-window -d -t main:1 -n other -c /work/b
 settle
 [ "$(tm -u display -p -t main:0.1 '#{pane_current_path}')" = "$odd" ] ||
@@ -29,8 +28,7 @@ records=$(sed 1,2d "$SNAP/current.snap" | tr -cd "$RSC" | wc -c | tr -d ' ')
 [ "$records" = 3 ] || fail "expected 3 pane records, found $records"
 ok "exactly 3 pane records"
 grep -q "${USC}/work/x_y_z_w_v${USC}" "$SNAP/current.snap" || fail "the cwd was not saved as /work/x_y_z_w_v"
-grep -q "${USC}a_b_c_d_e${RSC}\$" "$SNAP/current.snap" || fail "@status was not saved as a_b_c_d_e"
-ok "each US and RS in a value was saved as _"
+ok "each US and RS in the cwd was saved as _"
 
 sessions_before=$(tm list-sessions -F '#{session_name}')
 tm kill-server
@@ -40,9 +38,9 @@ settle
   fail "the sessions differ after restore: $(tm list-sessions -F '#{session_name}')"
 [ "$(tm display -p -t main:0 '#{window_panes}')" = 2 ] || fail "window 0 does not have 2 panes"
 [ "$(tm display -p -t main:1 '#{window_name}')" = other ] || fail "window 1 is missing"
-status=$(tm -u display -p -t main:0.0 '#{@status}')
-[ "$status" = 'a_b_c_d_e' ] || fail "@status came back as: $status"
-ok "restore rebuilt the server, @status as a_b_c_d_e"
+cwd=$(tm -u display -p -t main:0.1 '#{pane_current_path}')
+[ "$cwd" = "$HOME" ] || fail "the pane whose cwd was saved as _ opened in: $cwd"
+ok "restore rebuilt the server, the '_' cwd pane in HOME"
 tm list-windows -a -F '#{window_index}' | grep -qx 999999 && fail "a parked window was left behind"
 ok "no parked window left"
 

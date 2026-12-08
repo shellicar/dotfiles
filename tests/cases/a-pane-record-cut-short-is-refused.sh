@@ -15,7 +15,7 @@ FAKE_SESSIONS="\$0${FUS}work"
 tmux_says() {
   case "$*" in
     "-u -L fake list-panes -a -F "*)
-      printf '%s\n' "$(snap_record work 0 a lay 0 /a sh '' '' '' '' '' 101)" \
+      printf '%s\n' "$(snap_record work 0 a lay 0 /a sh 101)" \
         "work${FUS}0${FUS}a${FUS}lay${FUS}1${FUS}/b${FUS}sh" ;;
     *)
       fake_option "$@" && return 0

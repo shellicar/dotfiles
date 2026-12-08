@@ -41,7 +41,7 @@ session_id() { # <name>: the id of the session with exactly this name
 # afresh, so both are cut out; the geometry left is compared exactly, and each
 # pane's own size and place besides.
 state() {
-  tm list-panes -a -F '[#{session_name}] #{window_index} #{window_name} panes=#{window_panes} #{pane_index} #{pane_current_path} #{pane_width}x#{pane_height}+#{pane_left}+#{pane_top} #{window_layout} title=#{@title} colour=#{@colour} state=#{@state} role=#{@role} status=#{@status}' |
+  tm list-panes -a -F '[#{session_name}] #{window_index} #{window_name} panes=#{window_panes} #{pane_index} #{pane_current_path} #{pane_width}x#{pane_height}+#{pane_left}+#{pane_top} #{window_layout}' |
     sed -E 's/ [0-9a-f]{4},([0-9]+x[0-9]+)/ \1/; s/([0-9]+x[0-9]+,[0-9]+,[0-9]+),[0-9]+/\1/g' | sort
 }
 

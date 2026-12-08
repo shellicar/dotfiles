@@ -10,7 +10,6 @@
 #   FAKE_WINDOWS   one window per line:  session id <US> window index
 #   FAKE_PANES     one pane per line:    session id <US> window index <US> window
 #                  name <US> layout <US> pane index <US> cwd <US> command <US> pid
-#                  (its user options are empty)
 #
 # No sessions means no server, and the listings fail as tmux's do.
 
@@ -125,8 +124,7 @@ EOF
         [ -n "$id" ] || continue
         fake_render "$fmt" session_name "$(fake_session_name "$id")" window_index "$idx" \
           window_name "$wname" window_layout "$layout" pane_index "$pidx" \
-          pane_current_path "$path" pane_current_command "$cmd" pane_pid "$pid" \
-          @title '' @colour '' @state '' @role '' @status ''
+          pane_current_path "$path" pane_current_command "$cmd" pane_pid "$pid"
       done <<EOF
 $FAKE_PANES
 EOF
@@ -189,8 +187,9 @@ snap_line() {
 }
 
 # A pane record in the snapshot format, ended by RS and a newline: session,
-# window index, window name, layout, pane index, cwd, command, launcher,
-# @title, @colour, @state, @role, @status.
+# window index, window name, layout, pane index, cwd, command, launcher. Any
+# further arguments become further fields, which is how a case builds a record
+# in the older form that also held @title, @colour, @state, @role and @status.
 snap_record() {
   local IFS
   IFS=$FUS
@@ -199,7 +198,7 @@ snap_record() {
 
 # A pane record with the fields a case does not care about filled in.
 snap_pane() { # <session> <window index> <window name> <pane index> [cwd] [launcher]
-  snap_record "$1" "$2" "$3" "layout-$2" "$4" "${5:-/}" sh "${6:-}" '' '' '' '' ''
+  snap_record "$1" "$2" "$3" "layout-$2" "$4" "${5:-/}" sh "${6:-}"
 }
 
 # A snapshot file in the format: the version line, the saved line, the panes.
