@@ -7,11 +7,12 @@
 #
 # A snapshot records, per pane, the session/window/pane identity, the exact
 # window layout, the cwd, the foreground command, and an allowlisted launcher
-# (when the pane is running one). No window or pane user option is saved, and
-# restore sets none. Restore is plan-then-execute: plan_restore computes every
-# step against the live server into PLAN, and the dry run (describe_plan) and
-# --apply (execute_plan) both read that same PLAN, so the preview cannot
-# diverge from what runs.
+# or else a Claude Code session (when the pane is running one; see ── claude
+# sessions ──). No window or pane user option is saved, and restore sets none.
+# Restore is plan-then-execute: plan_restore computes every step against the
+# live server into PLAN, and the dry run (describe_plan) and --apply
+# (execute_plan) both read that same PLAN, so the preview cannot diverge from
+# what runs.
 #
 # SESSION NAMES. A name is the key that matches a snapshot to the live server
 # (ids are reassigned every time a server starts), and "" is a name tmux allows.
@@ -34,7 +35,8 @@ NL='
 SNAP_HEADER='tmux-snapshot 2'
 # Stays 2 for files whose pane records still hold @title, @colour, @state,
 # @role and @status after the launcher: such a file is not marked as old, and
-# parse_pane does not read past the eighth field.
+# parse_pane reads past the eighth field only when that field names a Claude
+# session, which no such file's does (see the format below).
 PARK=999999 # parking index for the throwaway window new-session spawns
 
 # The launchers restore re-runs bare (no args): a pane whose process tree runs
@@ -49,6 +51,9 @@ LAUNCHERS='start-v2.mjs'
 # the sweep look where the running servers actually are.
 SERVER_DIR=${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)
 PROC_ROOT=/proc
+# Claude Code's own record of each running interactive session, one
+# <pid>.json per process (see ── claude sessions ──).
+CLAUDE_SESSIONS=$HOME/.claude/sessions
 
 # Colour only when stdout is a terminal, so piped output stays clean.
 if [ -t 1 ]; then
@@ -185,11 +190,18 @@ count_records() { # <records>
 # a value is saved as '_' (clean_format). A file whose last record has no RS
 # was cut short and is refused.
 #
+# The eighth field is what restore starts in the pane: empty, a launcher's
+# basename (a name in LAUNCHERS, so ending in .mjs and holding no space), or
+# 'claude <session id>'. Only in that last case do fields follow it: the Claude
+# process's argv, one argument per field, for display only.
+#
 # A version 2 file written before the user options were dropped holds five
 # more fields after the launcher (@title, @colour, @state, @role, @status).
-# parse_pane reads the first eight fields and ignores the rest, so those files
-# restore with the options unset. A field added after the launcher would read
-# @title out of such a file.
+# Its eighth field was only ever empty or a launcher, never 'claude ...', so
+# parse_pane ignores the fields after it, and those files restore with the
+# options unset and no Claude session. Anything new added after the eighth
+# field must likewise be keyed on a value of the eighth that old files cannot
+# hold, or it reads @title out of such a file.
 # The JSON files an earlier version of this command wrote (current.json,
 # previous.json, .writing.*.json) are never read, written, renamed or deleted.
 
@@ -275,19 +287,30 @@ snapshot_panes() { # <file>
   sed 1,2d "$1" | sort_panes
 }
 
-# Splits one pane record into P_* variables. A record ending in US (an empty
-# launcher) splits one field short, so a missing field reads as empty. Fields
-# after the eighth are ignored (see the format above).
+# Splits one pane record into P_* variables. A US is added before splitting,
+# because splitting drops one empty field at the end, and a Claude argument
+# can be empty. A missing field reads as empty. P_CLAUDE_ID and P_CLAUDE_ARGV
+# (the arguments, separated by US) are set only for an eighth field of
+# 'claude <id>', and P_LAUNCHER is then empty; otherwise fields after the
+# eighth are ignored (see the format above). The id is as saved: check it with
+# uuid_of before using it.
 # Fails for a record with no window index, which no pane has.
 parse_pane() { # <record>
   local IFS
   IFS=$US
   set -f
   # shellcheck disable=SC2086 # split on US, on purpose
-  set -- $1
+  set -- $1$US
   set +f
   P_SESSION=${1-} P_WIDX=${2-} P_WNAME=${3-} P_LAYOUT=${4-} P_PIDX=${5-} P_PATH=${6-}
-  P_CMD=${7-} P_LAUNCHER=${8-}
+  P_CMD=${7-} P_LAUNCHER=${8-} P_CLAUDE_ID='' P_CLAUDE_ARGV=''
+  case $P_LAUNCHER in
+    'claude '*)
+      P_CLAUDE_ID=${P_LAUNCHER#claude } P_LAUNCHER=''
+      shift 8
+      P_CLAUDE_ARGV=$*
+      ;;
+  esac
   [ -n "$P_WIDX" ]
 }
 
@@ -478,9 +501,10 @@ resolve_target() {
 #
 # A pane's foreground is often a `node <script>` wrapper, so the launcher is a
 # descendant: the pane's whole process tree is walked, not one level of
-# children, which misses it. A reader supplies two facts per process,
-# <reader>_command and <reader>_children, and only the reader is
-# platform-specific. Args are dropped: restore re-runs the launcher bare.
+# children, which misses it. A reader supplies three facts per process,
+# <reader>_command, <reader>_children and <reader>_claude (see ── claude
+# sessions ──), and only the reader is platform-specific. Args are dropped:
+# restore re-runs the launcher bare.
 
 # Picks the reader once per save: /proc where there is one, otherwise one ps for
 # the whole machine. The probe is /proc itself, not the OS, since what the
@@ -508,7 +532,7 @@ process_reader() {
 # children take no such lock, so a wedged pane costs its own launcher only.
 # Every thread is checked, because /proc/<pid>/stat reports the main thread
 # alone and the thread holding the lock can be any of them.
-proc_command() { # <pid>
+proc_stuck() { # <pid>
   local t stat state
   for t in "$PROC_ROOT/$1"/task/*; do
     [ -r "$t/stat" ] || continue
@@ -519,8 +543,16 @@ proc_command() { # <pid>
     state=${state%% *}
     [ "$state" = D ] && return 0
   done
+  return 1
+}
+
+# The command on one line: a newline inside an argument becomes a space like
+# the NULs between them, since walk_tree's callers read one process per line
+# and take its first word as the pid.
+proc_command() { # <pid>
+  proc_stuck "$1" && return 0
   [ -r "$PROC_ROOT/$1/cmdline" ] || return 0
-  tr '\000' ' ' < "$PROC_ROOT/$1/cmdline" 2>/dev/null | sed 's/^ *//; s/ *$//'
+  tr '\000\n' '  ' < "$PROC_ROOT/$1/cmdline" 2>/dev/null | sed 's/^ *//; s/ *$//'
 }
 
 proc_children() { # <pid>
@@ -539,7 +571,9 @@ ps_children() { # <pid>
   printf '%s\n' "$PS_TABLE" | awk -v p="$1" '$2 == p { print $1 }'
 }
 
-# Each process's command in the tree under a pid, one per line, breadth first.
+# Each process in the tree under a pid, one per line as '<pid> <command>',
+# breadth first. The command is empty for a process whose command could not
+# be read.
 walk_tree() { # <pid>
   local queue pid seen cmd
   queue=$1 seen=' '
@@ -555,7 +589,7 @@ walk_tree() { # <pid>
     case $seen in *" $pid "*) continue ;; esac
     seen="$seen$pid "
     cmd=$("${READER}_command" "$pid")
-    [ -n "$cmd" ] && printf '%s\n' "$cmd"
+    printf '%s %s\n' "$pid" "$cmd"
     queue="$queue $("${READER}_children" "$pid")"
   done
   return 0
@@ -565,9 +599,13 @@ walk_tree() { # <pid>
 # command, the first word whose basename ends in .mjs is its script; the first
 # script in LAUNCHERS wins.
 detect_launcher() { # <pane pid>
-  walk_tree "$1" | (
+  walk_tree "$1" | launcher_in
+}
+
+launcher_in() { # walk_tree output on stdin
+  (
     set -f
-    while IFS= read -r cmd; do
+    while IFS=' ' read -r _ cmd; do
       script=''
       for word in $cmd; do
         case ${word##*/} in *.mjs) script=${word##*/}; break ;; esac
@@ -578,6 +616,167 @@ detect_launcher() { # <pane pid>
   )
 }
 
+# ── claude sessions ──────────────────────────────────────────────────────────
+#
+# A pane running Claude Code is restored with `claude --resume <id>`, by the
+# session's full id: several sessions often share a folder, so --continue
+# would pick the wrong one. The id comes from Claude Code's own file,
+# CLAUDE_SESSIONS/<pid>.json, which is undocumented and may change shape. It
+# is one line of JSON with no trailing newline, rewritten in place when the
+# session changes (/clear gives a new sessionId for the same pid), so it is
+# read at every save. Files of exited processes stay behind, and pids are
+# reused, so a file counts only when its procStart equals the start time
+# (field 22) in /proc/<pid>/stat. Its tmux field names no server, and pane ids
+# repeat across servers, so the pane is matched by process tree, never by it.
+#
+# Only an interactive Claude is a session: its file has "entrypoint":"cli". A
+# `claude -p` run writes one too, with kind "interactive" but entrypoint
+# "sdk-cli", so kind cannot tell them apart.
+#
+# A file that is missing, unreadable, stale, without the cli entrypoint, or
+# without a UUID for sessionId gives no session; it never fails a save. Only
+# `claude --resume <id>` is typed back. The argv is saved for display
+# (claude_shown_args), since the options it was started with may be stale
+# (/model overrides --model).
+
+# The text as a lowercase UUID, which is how Claude Code writes ids, or fails
+# when it is not one. Used before an id is saved and again before it is
+# typed: the snapshot file is text anyone can edit, and what is typed into a
+# pane is run. grep tests each line on its own, so text holding a newline is
+# refused first; otherwise a valid first line would carry the rest through.
+uuid_of() { # <text>
+  case $1 in *"$NL"*) return 1 ;; esac
+  printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' |
+    grep -Ex '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+}
+
+# The first value of "<key>" in a flat JSON file, when it is a string with no
+# quote or backslash in it, or a bare number; otherwise nothing. Escaped
+# quotes inside a string value cannot form '"key":', so a key named inside
+# another value is not matched.
+json_value() { # <key> <file>
+  awk -v key="$1" '
+    match($0, "\"" key "\"[ \t]*:[ \t]*(\"[^\"\\\\]*\"|[0-9]+)") {
+      v = substr($0, RSTART, RLENGTH)
+      sub(/^[^:]*:[ \t]*/, "", v)
+      gsub(/"/, "", v)
+      print v
+      exit
+    }' "$2" 2>/dev/null
+}
+
+# Field 22 of /proc/<pid>/stat, the process's start time in clock ticks since
+# boot, which is what Claude Code writes as procStart. Read after the last
+# ') ', as proc_stuck reads the state, so a comm holding spaces cannot shift
+# it; the field after that is field 3.
+proc_start_time() { # <pid>
+  local IFS stat
+  stat=$(cat "$PROC_ROOT/$1/stat" 2>/dev/null) || return 0
+  IFS=' '
+  set -f
+  # shellcheck disable=SC2086 # split on spaces, on purpose
+  set -- ${stat##*") "}
+  set +f
+  [ "$#" -ge 20 ] && printf '%s' "${20}"
+  return 0
+}
+
+# '<US>' and each argument of a process, NUL-separated in cmdline, with any US
+# or RS in an argument replaced by '_' as clean_format does. Nothing for a
+# process proc_stuck skips.
+proc_argv() { # <pid>
+  local argv
+  proc_stuck "$1" && return 0
+  [ -r "$PROC_ROOT/$1/cmdline" ] || return 0
+  # The NUL ending the last argument becomes a US, so $(...) has no newline to
+  # take off the end; the US is taken off after.
+  argv=$(tr '\036\037' '__' < "$PROC_ROOT/$1/cmdline" 2>/dev/null | tr '\000' '\037')
+  [ -n "$argv" ] || return 0
+  printf '%s%s' "$US" "${argv%"$US"}"
+}
+
+# 'claude <id>', then the argv fields, for an interactive Claude process whose
+# session file is live; fails for any other process, claude -p included.
+proc_claude() { # <pid>
+  local file start id
+  file=$CLAUDE_SESSIONS/$1.json
+  [ -r "$file" ] || return 1
+  start=$(proc_start_time "$1")
+  [ -n "$start" ] && [ "$(json_value procStart "$file")" = "$start" ] || return 1
+  [ "$(json_value entrypoint "$file")" = cli ] || return 1
+  id=$(uuid_of "$(json_value sessionId "$file")") || return 1
+  printf 'claude %s' "$id"
+  proc_argv "$1"
+}
+
+# TODO(claude): undecided: no Claude session is saved on the Mac. It has no
+# /proc, so there is no start time to tell a live session file from one left
+# by an exited process whose pid was reused, and ps cannot give the argv with
+# its arguments kept whole.
+ps_claude() { # <pid>
+  return 1
+}
+
+# The first interactive Claude process in a pane's tree, breadth first, as
+# proc_claude prints it, or nothing. Breadth first so the Claude the pane is
+# running wins over any started under it. A claude -p is not a session, and
+# the walk goes on past it, so a pane whose script runs one saves none.
+claude_in() { # walk_tree output on stdin
+  local pid cmd
+  while IFS=' ' read -r pid cmd; do
+    "${READER}_claude" "$pid" && return 0
+  done
+  return 0
+}
+
+# A word as the shell would need it typed: bare when it holds only characters
+# no shell treats specially, otherwise in single quotes.
+shell_quote() { # <word>
+  local rest out
+  case $1 in
+    '' | *[!A-Za-z0-9_./=:@%+,-]*) ;;
+    *) printf '%s' "$1"; return 0 ;;
+  esac
+  rest=$1 out=''
+  while :; do
+    case $rest in *"'"*) ;; *) break ;; esac
+    out="$out${rest%%"'"*}'\\''"
+    rest=${rest#*"'"}
+  done
+  printf "'%s'" "$out$rest"
+}
+
+# The arguments a Claude session was started with, quoted for reading, without
+# the program and without what picks the session: --continue, -c, --resume and
+# -r (with the id after them, when the next argument is not an option),
+# --resume=<id>, and --session-id with its id. Restore picks the session by id
+# instead. Nothing when nothing is left.
+claude_shown_args() { # <argv, separated by US>
+  local IFS out
+  IFS=$US
+  set -f
+  # shellcheck disable=SC2086 # split on US, on purpose
+  set -- $1$US
+  set +f
+  unset IFS
+  [ "$#" -gt 0 ] && shift
+  out=''
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --continue | -c | --resume=* | --session-id=*) ;;
+      --resume | -r)
+        if [ "$#" -ge 2 ]; then
+          case $2 in -*) ;; *) shift ;; esac
+        fi
+        ;;
+      --session-id) [ "$#" -ge 2 ] && shift ;;
+      *) out="$out $(shell_quote "$1")" ;;
+    esac
+    shift
+  done
+  printf '%s' "${out# }"
+}
+
 # ── save ─────────────────────────────────────────────────────────────────────
 
 # Turns list-panes records into pane records, detecting each pane's launcher.
@@ -586,7 +785,7 @@ panes_from_rows() { # <list-panes records>
 }
 
 pane_from_row() { # <list-panes record>, for panes_from_rows
-  local IFS launcher
+  local IFS tree program
   IFS=$US
   set -f
   # shellcheck disable=SC2086 # split on US, on purpose
@@ -594,9 +793,13 @@ pane_from_row() { # <list-panes record>, for panes_from_rows
   set +f
   unset IFS
   [ -n "${2-}" ] || return 0
-  # Fields 1-7 as in PANE_FORMAT, then the pid.
-  launcher=$(detect_launcher "${8-}")
-  us_record "${1-}" "$2" "${3-}" "${4-}" "${5-}" "${6-}" "${7-}" "$launcher"
+  # Fields 1-7 as in PANE_FORMAT, then the pid. A launcher and a Claude session
+  # are exclusive, and the launcher wins. program may hold US (the argv
+  # fields after 'claude <id>'), which us_record keeps as separators.
+  tree=$(walk_tree "${8-}")
+  program=$(printf '%s\n' "$tree" | launcher_in)
+  [ -n "$program" ] || program=$(printf '%s\n' "$tree" | claude_in)
+  us_record "${1-}" "$2" "${3-}" "${4-}" "${5-}" "${6-}" "${7-}" "$program"
 }
 
 # A readable tree of what was captured: session, window, panes, each pane with
@@ -622,9 +825,13 @@ summarize_pane() { # <record>, for summarize
   parse_pane "$1" || return 0
   if [ -n "$P_LAUNCHER" ]; then
     printf '       %s  %-15s %s  (launcher: %s)\n' "$P_PIDX" "$P_CMD" "$P_PATH" "$P_LAUNCHER"
+  elif [ -n "$P_CLAUDE_ID" ]; then
+    printf '       %s  %-15s %s  (claude session: %s)\n' "$P_PIDX" "$P_CMD" "$P_PATH" "$P_CLAUDE_ID"
+    describe_claude_args '          '
   else
     printf '       %s  %-15s %s\n' "$P_PIDX" "$P_CMD" "$P_PATH"
   fi
+  return 0
 }
 
 # Records a failed save on the server it was for, where the status bar shows it
@@ -838,15 +1045,38 @@ EOF
 }
 
 describe_pane() { # <record>, for describe_plan
+  local program id
   parse_pane "$1" || return 0
+  program=$P_LAUNCHER id=''
+  if [ -n "$P_CLAUDE_ID" ] && id=$(uuid_of "$P_CLAUDE_ID"); then
+    program="claude --resume $id"
+  fi
   if [ -e "$P_PATH" ]; then
     printf '    pane %s: cwd=%s\n' "$P_PIDX" "$P_PATH"
-    [ -n "$P_LAUNCHER" ] && printf '      %srun:%s %s%s%s\n' "$DIM" "$RESET" "$BOLD" "$P_LAUNCHER" "$RESET"
   else
     printf '    pane %s: cwd=%s%s (missing, opens in ~)%s\n' "$P_PIDX" "$P_PATH" "$DIM" "$RESET"
-    [ -n "$P_LAUNCHER" ] && printf '      %sskip %s: dir missing%s\n' "$DIM" "$P_LAUNCHER" "$RESET"
   fi
+  if [ -n "$P_CLAUDE_ID" ] && [ -z "$id" ]; then
+    printf '      %sskip claude: the saved session id is not a UUID%s\n' "$DIM" "$RESET"
+  elif [ -z "$program" ]; then
+    :
+  elif [ -e "$P_PATH" ]; then
+    printf '      %srun:%s %s%s%s\n' "$DIM" "$RESET" "$BOLD" "$program" "$RESET"
+  else
+    printf '      %sskip %s: dir missing%s\n' "$DIM" "$program" "$RESET"
+  fi
+  describe_claude_args '      '
   return 0
+}
+
+# The arguments the pane's Claude session was started with, when any are left
+# to show; for describe_pane and the restore.
+describe_claude_args() { # <indent>
+  local shown
+  [ -n "$P_CLAUDE_ID" ] || return 0
+  shown=$(claude_shown_args "$P_CLAUDE_ARGV")
+  [ -n "$shown" ] || return 0
+  printf '%s%sstarted with, not passed again:%s %s\n' "$1" "$DIM" "$RESET" "$shown"
 }
 
 describe_plan() { # <sorted pane records>
@@ -875,8 +1105,11 @@ must() {
 }
 
 # One pane of a window being created, for execute_plan, whose sid, wid, pane,
-# first and launches it reads and sets.
+# first and launches it reads and sets. A launch is a record of the pane id,
+# the cwd, what to type, and for a Claude session the lines to print once it
+# is typed or skipped.
 build_pane() { # <record>
+  local id
   parse_pane "$1" || return 0
   if [ "$first" = 1 ]; then
     out=$(ts_tmux new-window -t "$sid:$b" -n "$c" -c "$P_PATH" -P -F "#{window_id}$US#{pane_id}") ||
@@ -889,21 +1122,40 @@ build_pane() { # <record>
       die "restore stopped: cannot add pane $P_PIDX to window $(show_name "$a"):$b"
   fi
   must select-layout -t "$wid" "$P_LAYOUT"
-  [ -n "$P_LAUNCHER" ] && launches="$launches$(us_record "$pane" "$P_PATH" "$P_LAUNCHER")$NL"
+  if [ -n "$P_LAUNCHER" ]; then
+    launches="$launches$(us_record "$pane" "$P_PATH" "$P_LAUNCHER" '')$NL"
+  elif [ -n "$P_CLAUDE_ID" ]; then
+    if id=$(uuid_of "$P_CLAUDE_ID"); then
+      launches="$launches$(us_record "$pane" "$P_PATH" "claude --resume $id" \
+        "pane $(show_name "$a"):$b.$P_PIDX$US$(describe_claude_args '  ')")$NL"
+    else
+      printf 'pane %s:%s.%s: skip claude: the saved session id is not a UUID\n' "$(show_name "$a")" "$b" "$P_PIDX"
+    fi
+  fi
   return 0
 }
 
 # Only where the saved cwd still exists: a missing one put the pane in HOME,
 # and starting the launcher there is worse than leaving a plain shell.
-run_launcher() { # <pane id <US> cwd <US> launcher>
-  local pane path launcher
-  pane=${1%%"$US"*}
-  launcher=${1##*"$US"}
-  path=${1#*"$US"}
-  path=${path%"$US"*}
-  [ -e "$path" ] || return 0
-  must send-keys -t "$pane" -l "$launcher"
+run_launcher() { # <pane id <US> cwd <US> text <US> where <US> started with>
+  local IFS pane path text where shown
+  IFS=$US
+  set -f
+  # shellcheck disable=SC2086 # split on US, on purpose
+  set -- $1$US
+  set +f
+  unset IFS
+  pane=$1 path=$2 text=$3 where=${4-} shown=${5-}
+  if [ ! -e "$path" ]; then
+    [ -n "$where" ] && printf '%s: skip %s: dir missing\n' "$where" "$text"
+    [ -n "$shown" ] && printf '%s\n' "$shown"
+    return 0
+  fi
+  must send-keys -t "$pane" -l "$text"
   must send-keys -t "$pane" Enter
+  [ -n "$where" ] && printf '%s: ran %s\n' "$where" "$text"
+  [ -n "$shown" ] && printf '%s\n' "$shown"
+  return 0
 }
 
 execute_plan() { # <sorted pane records>
@@ -951,8 +1203,8 @@ execute_plan() { # <sorted pane records>
 $PLAN
 EOF
 
-  # Launchers run once the layout is built. Records, since a cwd can hold a
-  # newline.
+  # Launchers and Claude sessions start once the layout is built. Records,
+  # since a cwd can hold a newline.
   each_record "$launches" run_launcher
 
   for park in $parks; do

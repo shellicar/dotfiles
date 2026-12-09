@@ -206,9 +206,91 @@ snap_file() { # <file> <pane records>
   printf 'tmux-snapshot 2\nsaved 2026-10-09 12:00\n%s\n' "$2" > "$1"
 }
 
-# Snapshots go under the case's own directory, never the real one.
+# Snapshots go under the case's own directory, never the real one, and so do
+# Claude Code's session files, which the library finds under HOME.
 XDG_DATA_HOME=$WORK/data
-export XDG_DATA_HOME
+HOME=$WORK/home
+export XDG_DATA_HOME HOME
+
+# The building half of a restore, on a server described by a file: answers
+# new-window, split-window, select-layout and send-keys, and returns 2 for
+# anything else. Each pane gets the cwd it was created with when that
+# directory exists, and HOME otherwise, as tmux does; what is typed into it
+# collects in a file of its own, Enter as a newline.
+FAKE_BUILT=$WORK/built-panes # one line per pane: pane number <US> cwd
+FAKE_TYPED=$WORK/typed       # one file per pane number
+: > "$FAKE_BUILT"
+mkdir -p "$FAKE_TYPED"
+
+fake_build() { # tmux's arguments
+  local cmd path target text n
+  [ "$1" = -u ] && shift
+  [ "$1" = -L ] && shift 2
+  cmd=$1
+  shift
+  case $cmd in new-window | split-window | select-layout | send-keys) ;; *) return 2 ;; esac
+  path='' target='' text=''
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -c) path=$2; shift ;;
+      -t) target=$2; shift ;;
+      -n | -F) shift ;;
+      -*) ;;
+      *) text=$1 ;;
+    esac
+    shift
+  done
+  case $cmd in
+    new-window | split-window)
+      [ -d "$path" ] || path=$HOME
+      n=$(($(wc -l < "$FAKE_BUILT") + 1))
+      printf '%s%s%s\n' "$n" "$FUS" "$path" >> "$FAKE_BUILT"
+      : > "$FAKE_TYPED/$n"
+      if [ "$cmd" = new-window ]; then printf '@%s%s%%%s\n' "$n" "$FUS" "$n"; else printf '%%%s\n' "$n"; fi
+      ;;
+    send-keys)
+      n=${target#%}
+      [ -f "$FAKE_TYPED/$n" ] || { echo "can't find pane: $target" >&2; return 1; }
+      if [ "$text" = Enter ]; then printf '\n' >> "$FAKE_TYPED/$n"; else printf '%s' "$text" >> "$FAKE_TYPED/$n"; fi
+      ;;
+  esac
+  return 0
+}
+
+# What was typed into the pane that was built in <cwd>.
+fake_typed_in() { # <cwd>
+  local n path
+  while IFS=$FUS read -r n path; do
+    [ "$path" = "$1" ] && { cat "$FAKE_TYPED/$n"; return 0; }
+  done < "$FAKE_BUILT"
+  printf 'no pane was built in %s' "$1"
+}
+
+# A process in a fake /proc under PROC_ROOT, laid out as Linux lays it out: one
+# thread, its stat with the start time as field 22, its children, and its
+# cmdline NUL-separated. PROC_ROOT/self/stat is made too, which is what makes
+# the library read /proc.
+fake_proc() { # <pid> <start time> <children> <argv...>
+  local pid start children arg
+  pid=$1 start=$2 children=$3
+  shift 3
+  mkdir -p "$PROC_ROOT/self" "$PROC_ROOT/$pid/task/$pid"
+  : > "$PROC_ROOT/self/stat"
+  printf '%s (%s) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$pid" "${1##*/}" "$start" > "$PROC_ROOT/$pid/stat"
+  cp "$PROC_ROOT/$pid/stat" "$PROC_ROOT/$pid/task/$pid/stat"
+  printf '%s' "$children" > "$PROC_ROOT/$pid/task/$pid/children"
+  : > "$PROC_ROOT/$pid/cmdline"
+  for arg in "$@"; do printf '%s\000' "$arg" >> "$PROC_ROOT/$pid/cmdline"; done
+}
+
+# Claude Code's session file for a pid, shaped as it writes one: one line, no
+# trailing newline, procStart as a string. The entrypoint is cli for an
+# interactive Claude, the default, and sdk-cli for a `claude -p` run.
+fake_claude_session() { # <pid> <session id> <procStart> [entrypoint]
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"%s","cwd":"/w","startedAt":1796709137579,"procStart":"%s","version":"2.1.339","kind":"interactive","entrypoint":"%s","tmux":"1:@3.%%5","name":"w-1","status":"idle"}' \
+    "$1" "$2" "$3" "${4:-cli}" > "$HOME/.claude/sessions/$1.json"
+}
 
 # What the command line would have set.
 LABEL=fake LABEL_SET=1 ALL=0 APPLY=0 TS_LABEL=fake
