@@ -531,12 +531,18 @@ process_reader() {
 # stuck process anywhere blocks it, which is why Linux does not use ps. stat and
 # children take no such lock, so a wedged pane costs its own launcher only.
 # Every thread is checked, because /proc/<pid>/stat reports the main thread
-# alone and the thread holding the lock can be any of them.
+# alone and the thread holding the lock can be any of them. Each stat is read
+# with the shell's read, not a program per thread, since a Claude has dozens
+# of threads. The whole file is read, because a comm can hold a newline; a
+# last line with no newline is kept, and no newline is left at the end.
 proc_stuck() { # <pid>
-  local t stat state
+  local t stat line state
   for t in "$PROC_ROOT/$1"/task/*; do
     [ -r "$t/stat" ] || continue
-    stat=$(cat "$t/stat" 2>/dev/null)
+    stat='' line=''
+    while IFS= read -r line || [ -n "$line" ]; do
+      stat=${stat:+$stat$NL}$line
+    done 2>/dev/null < "$t/stat"
     # The second field is comm in parens and may itself hold spaces and parens,
     # so the state is read from after the last ')', never by splitting.
     state=${stat##*") "}
@@ -555,8 +561,19 @@ proc_command() { # <pid>
   tr '\000\n' '  ' < "$PROC_ROOT/$1/cmdline" 2>/dev/null | sed 's/^ *//; s/ *$//'
 }
 
+# Each thread's children file, as written: pids each followed by a space, no
+# newline at the end, empty for a thread with none. Read with the shell's read
+# for the reason given at proc_stuck; a line ended by a newline is printed
+# with it, and the last, unended, line as it is.
 proc_children() { # <pid>
-  cat "$PROC_ROOT/$1"/task/*/children 2>/dev/null
+  local f line
+  for f in "$PROC_ROOT/$1"/task/*/children; do
+    line=''
+    while IFS= read -r line; do
+      printf '%s\n' "$line"
+    done 2>/dev/null < "$f"
+    printf '%s' "$line"
+  done
   return 0
 }
 
@@ -668,10 +685,14 @@ json_value() { # <key> <file>
 # Field 22 of /proc/<pid>/stat, the process's start time in clock ticks since
 # boot, which is what Claude Code writes as procStart. Read after the last
 # ') ', as proc_stuck reads the state, so a comm holding spaces cannot shift
-# it; the field after that is field 3.
+# it; the field after that is field 3. The file is read as proc_stuck reads
+# one.
 proc_start_time() { # <pid>
-  local IFS stat
-  stat=$(cat "$PROC_ROOT/$1/stat" 2>/dev/null) || return 0
+  local IFS stat line
+  stat='' line=''
+  while IFS= read -r line || [ -n "$line" ]; do
+    stat=${stat:+$stat$NL}$line
+  done 2>/dev/null < "$PROC_ROOT/$1/stat"
   IFS=' '
   set -f
   # shellcheck disable=SC2086 # split on spaces, on purpose
