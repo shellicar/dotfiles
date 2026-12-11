@@ -321,7 +321,11 @@ RS inside a cwd (saved as `_`), the `@snapshot-error` mark and the status bar
 segment, a snapshot whose records still carry `@title`, `@colour`, `@state`,
 `@role` and `@status` (restored without setting them), a pane running Claude
 Code resumed by its session id (a stand-in `claude` script writes the session
-file, and a stale file is ignored), the old JSON files
+file, and a stale file is ignored), a Claude that died in a server still
+running resumed in its pane while a live one is reported ok (the pane
+respawned in its saved folder, a line half typed at the old prompt dropped,
+Claude the new shell's child, a pane in copy mode skipped, a pane opened with
+its own command not running it again, and default-command used when set), the old JSON files
 being left alone, and the sweep against a real server (saving a due server,
 holding a too-new one, the throttle across a restart, and the `SNAPSHOT STALE`
 segment showing, clearing, and still rendering after the socket is deleted). The unit cases in

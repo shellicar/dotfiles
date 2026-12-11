@@ -10,6 +10,8 @@
 #   FAKE_WINDOWS   one window per line:  session id <US> window index
 #   FAKE_PANES     one pane per line:    session id <US> window index <US> window
 #                  name <US> layout <US> pane index <US> cwd <US> command <US> pid
+#                  [<US> 1 when it is in copy mode] (its pane id is % and the
+#                  pid, which keeps it unique)
 #
 # No sessions means no server, and the listings fail as tmux's do.
 
@@ -120,11 +122,12 @@ EOF
       ;;
     "list-panes -a -F "*)
       all=$*; fmt=${all#list-panes -a -F }
-      while IFS=$FUS read -r id idx wname layout pidx path cmd pid; do
+      while IFS=$FUS read -r id idx wname layout pidx path cmd pid mode; do
         [ -n "$id" ] || continue
-        fake_render "$fmt" session_name "$(fake_session_name "$id")" window_index "$idx" \
+        fake_render "$fmt" session_id "$id" session_name "$(fake_session_name "$id")" window_index "$idx" \
           window_name "$wname" window_layout "$layout" pane_index "$pidx" \
-          pane_current_path "$path" pane_current_command "$cmd" pane_pid "$pid"
+          pane_current_path "$path" pane_current_command "$cmd" pane_pid "$pid" pane_id "%$pid" \
+          pane_in_mode "${mode:-0}"
       done <<EOF
 $FAKE_PANES
 EOF
@@ -216,31 +219,54 @@ export XDG_DATA_HOME HOME
 # new-window, split-window, select-layout and send-keys, and returns 2 for
 # anything else. Each pane gets the cwd it was created with when that
 # directory exists, and HOME otherwise, as tmux does; what is typed into it
-# collects in a file of its own, Enter as a newline.
+# collects in a file of its own, Enter as a newline. Keys can also be sent to
+# a pane of FAKE_PANES, by its pane id, and such a pane can be respawned
+# (respawn-pane -k -c [command...]): what was typed into it is gone, as its
+# shell is, and the folder and the command it was respawned with are kept.
+# With no command it runs what tmux runs then, the pane's own start command
+# (FAKE_START_COMMANDS) or, for a pane opened with none, what a new window
+# gets. A pid in FAKE_RESPAWN_FAILS makes its respawn fail, as tmux's can.
+# display-message -p -t <pane> renders #{default-shell} and #{default-command}
+# from FAKE_DEFAULT_SHELL and FAKE_DEFAULT_COMMAND.
 FAKE_BUILT=$WORK/built-panes # one line per pane: pane number <US> cwd
 FAKE_TYPED=$WORK/typed       # one file per pane number
+FAKE_RESPAWNED=$WORK/respawned # per pid: <pid> the folder, <pid>.ran the command
+FAKE_RESPAWN_FAILS=''
+FAKE_START_COMMANDS='' # one line per pane opened with a command: pid <US> command
+FAKE_DEFAULT_SHELL=/bin/zsh
+FAKE_DEFAULT_COMMAND=''
 : > "$FAKE_BUILT"
-mkdir -p "$FAKE_TYPED"
+mkdir -p "$FAKE_TYPED" "$FAKE_RESPAWNED"
 
 fake_build() { # tmux's arguments
-  local cmd path target text n
+  local cmd path target text n ran
   [ "$1" = -u ] && shift
   [ "$1" = -L ] && shift 2
   cmd=$1
   shift
-  case $cmd in new-window | split-window | select-layout | send-keys) ;; *) return 2 ;; esac
-  path='' target='' text=''
+  case $cmd in
+    new-window | split-window | select-layout | send-keys | respawn-pane | display-message) ;;
+    *) return 2 ;;
+  esac
+  path='' target=''
+  # Options end at the first argument that is not one, as with getopt: what
+  # follows is the command, the keys or the layout, even if it starts with -.
   while [ $# -gt 0 ]; do
     case $1 in
       -c) path=$2; shift ;;
       -t) target=$2; shift ;;
       -n | -F) shift ;;
       -*) ;;
-      *) text=$1 ;;
+      *) break ;;
     esac
     shift
   done
+  text=${1-}
   case $cmd in
+    display-message)
+      [ $# -eq 1 ] && [ -n "$target" ] || return 2
+      fake_render "$1" default-shell "$FAKE_DEFAULT_SHELL" default-command "$FAKE_DEFAULT_COMMAND"
+      ;;
     new-window | split-window)
       [ -d "$path" ] || path=$HOME
       n=$(($(wc -l < "$FAKE_BUILT") + 1))
@@ -248,12 +274,54 @@ fake_build() { # tmux's arguments
       : > "$FAKE_TYPED/$n"
       if [ "$cmd" = new-window ]; then printf '@%s%s%%%s\n' "$n" "$FUS" "$n"; else printf '%%%s\n' "$n"; fi
       ;;
+    respawn-pane)
+      n=${target#%}
+      printf '%s\n' "$FAKE_PANES" | cut -d "$FUS" -f 8 | grep -qx "$n" ||
+        { echo "can't find pane: $target" >&2; return 1; }
+      case " $FAKE_RESPAWN_FAILS " in *" $n "*) echo "respawn failed: $target" >&2; return 1 ;; esac
+      [ -d "$path" ] || path=$HOME
+      ran=$*
+      if [ -z "$ran" ]; then
+        ran=$(printf '%s\n' "$FAKE_START_COMMANDS" | grep "^$n$FUS" | cut -d "$FUS" -f 2-)
+      fi
+      if [ -z "$ran" ] && [ -n "$FAKE_DEFAULT_COMMAND" ]; then
+        ran="$FAKE_DEFAULT_SHELL -c $FAKE_DEFAULT_COMMAND"
+      fi
+      [ -n "$ran" ] || ran="-${FAKE_DEFAULT_SHELL##*/}"
+      printf '%s' "$path" > "$FAKE_RESPAWNED/$n"
+      printf '%s' "$ran" > "$FAKE_RESPAWNED/$n.ran"
+      : > "$FAKE_TYPED/$n"
+      ;;
     send-keys)
       n=${target#%}
-      [ -f "$FAKE_TYPED/$n" ] || { echo "can't find pane: $target" >&2; return 1; }
+      if [ ! -f "$FAKE_TYPED/$n" ]; then
+        printf '%s\n' "$FAKE_PANES" | cut -d "$FUS" -f 8 | grep -qx "$n" ||
+          { echo "can't find pane: $target" >&2; return 1; }
+        : > "$FAKE_TYPED/$n"
+      fi
       if [ "$text" = Enter ]; then printf '\n' >> "$FAKE_TYPED/$n"; else printf '%s' "$text" >> "$FAKE_TYPED/$n"; fi
       ;;
   esac
+  return 0
+}
+
+# What the pane of FAKE_PANES with this pid runs since it was respawned, its
+# arguments joined by spaces, or nothing when it was not respawned.
+fake_respawned_ran() { # <pid>
+  cat "$FAKE_RESPAWNED/$1.ran" 2>/dev/null
+  return 0
+}
+
+# The folder the pane of FAKE_PANES with this pid was respawned in, or
+# nothing when it was not.
+fake_respawned_in() { # <pid>
+  cat "$FAKE_RESPAWNED/$1" 2>/dev/null
+  return 0
+}
+
+# What was typed into the pane of FAKE_PANES with this pid.
+fake_typed_into() { # <pid>
+  cat "$FAKE_TYPED/$1" 2>/dev/null
   return 0
 }
 

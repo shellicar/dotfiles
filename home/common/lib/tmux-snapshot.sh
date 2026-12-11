@@ -997,6 +997,20 @@ tmux_snapshot_sweep() { # <interval> <grace> <save timeout>
 # Sessions first, then the windows to create, then the windows that exist. A
 # session in the snapshot that exists on the server is not created; a window
 # whose session exists and has that index is skipped.
+#
+# A window that exists is not rebuilt, but each of its saved panes with a
+# Claude session gets one more step, placed after its skip-window by
+# plan_claude_panes, so a Claude that died while tmux survived is resumed in
+# place (resume_in_pane, which checks the pane again before acting). Each
+# starts session name, window index, pane index:
+#
+#   resume-pane     ..., saved id, live pane id
+#   ok-pane         ..., saved id
+#   differs-pane    ..., saved id, running id
+#   skip-pane       ..., why
+#
+# The status view plans only the windows, so its restore column does not
+# count these.
 
 plan_restore() { # <sorted pane records> <live sessions> <live windows>
   local windows ws wi wn wc prev started sid sessions creates skips
@@ -1031,6 +1045,119 @@ plan_for_server() { # <sorted pane records>
     return 1
   fi
   plan_restore "$1" "$sessions" "$windows"
+}
+
+# One line per live pane: session id, window index, pane index, pane id, pane
+# pid, whether it is in a mode (1 for copy mode), foreground command (cleaned,
+# as it is free text, and last so a reader's final variable takes it whole).
+live_panes() {
+  ts_tmux list-panes -a -F "#{session_id}$US#{window_index}$US#{pane_index}$US#{pane_id}$US#{pane_pid}$US#{pane_in_mode}$US$(clean_format pane_current_command)" 2>/dev/null
+}
+
+# The shells a pane can be idle at. A pane is idle when tmux reports one of
+# these as its foreground command and the pane's own process has no
+# children. The name is needed as well as the children: a pane started on a
+# program (vim, say) has no children either.
+IDLE_SHELLS='sh bash zsh dash fish ksh ash'
+
+# The pid of a live, interactive Claude anywhere on the machine whose session
+# is <id>, found through the session files; fails when there is none.
+claude_running_pid() { # <id>
+  local f pid found
+  for f in "$CLAUDE_SESSIONS"/*.json; do
+    [ -f "$f" ] || continue
+    pid=${f##*/}
+    pid=${pid%.json}
+    case $pid in '' | *[!0-9]*) continue ;; esac
+    found=$("${READER}_claude" "$pid") || continue
+    found=${found#claude }
+    [ "${found%%"$US"*}" = "$1" ] && { printf '%s' "$pid"; return 0; }
+  done
+  return 1
+}
+
+# Why a live pane cannot take a resume, or nothing when it is idle at a shell.
+# Read at plan time and again just before acting, since the pane can change
+# in between. A pane in copy mode does not pass keys to its shell.
+pane_not_idle() { # <pane pid> <in mode> <foreground command>
+  [ "$2" = 1 ] && { printf 'the pane is in copy mode'; return 0; }
+  case " $IDLE_SHELLS " in
+    *" $3 "*) ;;
+    *) printf 'the pane is busy: not at a shell'; return 0 ;;
+  esac
+  [ -n "$("${READER}_children" "$1")" ] && printf 'the pane is busy: its shell is running something'
+  return 0
+}
+
+# The step for one saved pane of a window that exists, for plan_claude_panes,
+# which sets sid, ws, wi and live. A pane without a Claude session gets none,
+# so a launcher in an existing window is left alone.
+plan_claude_pane() { # <record>
+  local id lsid lwi lpi lpane lpid lmode lcmd running other why
+  parse_pane "$1" || return 0
+  [ -n "$P_CLAUDE_ID" ] || return 0
+  if ! id=$(uuid_of "$P_CLAUDE_ID"); then
+    us_line skip-pane "$ws" "$wi" "$P_PIDX" 'the saved session id is not a UUID'
+    return 0
+  fi
+  lpane=''
+  while IFS=$US read -r lsid lwi lpi lpane lpid lmode lcmd; do
+    [ "$lsid" = "$sid" ] && [ "$lwi" = "$wi" ] && [ "$lpi" = "$P_PIDX" ] && break
+    lpane=''
+  done <<EOF
+$live
+EOF
+  if [ -z "$lpane" ]; then
+    us_line skip-pane "$ws" "$wi" "$P_PIDX" 'no such pane on the server'
+    return 0
+  fi
+  running=$(walk_tree "$lpid" | claude_in)
+  if [ -n "$running" ]; then
+    running=${running#claude }
+    running=${running%%"$US"*}
+    if [ "$running" = "$id" ]; then
+      us_line ok-pane "$ws" "$wi" "$P_PIDX" "$id"
+    else
+      us_line differs-pane "$ws" "$wi" "$P_PIDX" "$id" "$running"
+    fi
+    return 0
+  fi
+  why=$(pane_not_idle "$lpid" "$lmode" "$lcmd")
+  if [ -n "$why" ]; then
+    us_line skip-pane "$ws" "$wi" "$P_PIDX" "$why"
+    return 0
+  fi
+  if other=$(claude_running_pid "$id"); then
+    us_line skip-pane "$ws" "$wi" "$P_PIDX" "already running elsewhere (pid $other)"
+    return 0
+  fi
+  us_line resume-pane "$ws" "$wi" "$P_PIDX" "$id" "$lpane"
+}
+
+# Puts each existing window's pane steps after its skip-window in PLAN (see
+# the top of this section). It reads the live panes and their process trees,
+# so only a restore calls it, after plan_for_server.
+plan_claude_panes() { # <sorted pane records>
+  local live sessions plan line action ws wi rest sid
+  live=$(live_panes)
+  sessions=$(live_sessions)
+  has_separator "$live" || { note "$(separator_error)"; return 1; }
+  process_reader
+  plan=''
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    plan=$plan$line$NL
+    IFS=$US read -r action ws wi rest <<EOF
+$line
+EOF
+    [ "$action" = skip-window ] || continue
+    sid=$(session_id_of "$ws" "$sessions") || continue
+    rest=$(each_record "$(window_panes "$1" "$ws" "$wi")" plan_claude_pane)
+    [ -n "$rest" ] && plan=$plan$rest$NL
+  done <<EOF
+$PLAN
+EOF
+  PLAN=$plan
 }
 
 plan_count() { # <step name>
@@ -1079,9 +1206,47 @@ describe_claude_args() { # <indent>
   printf '%s%sstarted with, not passed again:%s %s\n' "$1" "$DIM" "$RESET" "$shown"
 }
 
+# The record of one saved pane, without its RS, as parse_pane takes it; or
+# nothing.
+pane_record() { # <sorted pane records> <session> <window index> <pane index>
+  each_record "$(window_panes "$1" "$2" "$3")" pane_of_index "$4"
+}
+
+pane_of_index() { # <record> <pane index>, for pane_record
+  parse_pane "$1" || return 0
+  [ "$P_PIDX" = "$2" ] && printf '%s' "$1"
+  return 0
+}
+
+# What a pane step other than resume-pane says, for the dry run and the
+# restore alike. A session that differs is marked so it stands out.
+pane_step_text() { # <action> <saved id> <detail>
+  case $1 in
+    ok-pane) printf 'ok: claude session %s already running' "$2" ;;
+    differs-pane) printf '%sDIFFERS: saved claude session %s, running %s%s' "$BOLD" "$2" "$3" "$RESET" ;;
+    skip-pane) printf '%sskip claude: %s%s' "$DIM" "$2" "$RESET" ;;
+  esac
+}
+
+# The pane steps' counts for the summary line, or nothing when there are none.
+# The dry run counts the plan. After --apply, RESUMED and RESUME_SKIPPED are
+# what execute_plan did with the resume-pane steps, since one can be skipped
+# when it comes to act (cwd gone, pane changed, tmux refusing).
+pane_summary() { # [applied]
+  local r o d k
+  r=$(plan_count resume-pane) o=$(plan_count ok-pane) d=$(plan_count differs-pane) k=$(plan_count skip-pane)
+  [ "$((r + o + d + k))" -gt 0 ] || return 0
+  if [ "${1:-}" = applied ]; then
+    printf '; claude panes in existing windows: %s resumed, %s ok, %s differ, %s skipped' \
+      "$RESUMED" "$o" "$d" "$((k + RESUME_SKIPPED))"
+  else
+    printf '; claude panes in existing windows: %s to resume, %s ok, %s differ, %s skipped' "$r" "$o" "$d" "$k"
+  fi
+}
+
 describe_plan() { # <sorted pane records>
-  local action a b c d
-  while IFS=$US read -r action a b c d; do
+  local action a b c d e
+  while IFS=$US read -r action a b c d e; do
     case $action in
       create-session)
         printf 'create session: %s\n' "$(show_name "$a")" ;;
@@ -1091,6 +1256,17 @@ describe_plan() { # <sorted pane records>
         ;;
       skip-window)
         printf '%sskip window: %s:%s (exists)%s\n' "$DIM" "$(show_name "$a")" "$b" "$RESET" ;;
+      resume-pane)
+        parse_pane "$(pane_record "$1" "$a" "$b" "$c")"
+        if [ -e "$P_PATH" ]; then
+          printf '    pane %s: %sresume:%s %sclaude --resume %s%s\n' "$c" "$DIM" "$RESET" "$BOLD" "$d" "$RESET"
+        else
+          printf '    pane %s: %sskip claude --resume %s: dir missing%s\n' "$c" "$DIM" "$d" "$RESET"
+        fi
+        describe_claude_args '      '
+        ;;
+      ok-pane | differs-pane | skip-pane)
+        printf '    pane %s: %s\n' "$c" "$(pane_step_text "$action" "$d" "$e")" ;;
     esac
   done <<EOF
 $PLAN
@@ -1159,13 +1335,13 @@ run_launcher() { # <pane id <US> cwd <US> text <US> where <US> started with>
 }
 
 execute_plan() { # <sorted pane records>
-  local live action a b c d out sid park parks wid pane first launches
+  local live action a b c d e out sid park parks wid pane first launches resumes
   live=$(live_sessions)
-  parks='' launches=''
+  parks='' launches='' resumes='' RESUMED=0 RESUME_SKIPPED=0
 
   # Every target below is an id. '=' followed by an empty session name is
   # tmux's mouse target, and a name may hold ':' or '.'.
-  while IFS=$US read -r action a b c d; do
+  while IFS=$US read -r action a b c d e; do
     case $action in
       create-session)
         # Created detached. The window new-session spawns is parked out of the
@@ -1198,18 +1374,103 @@ execute_plan() { # <sorted pane records>
         # matches the layout.
         each_record "$(window_panes "$1" "$a" "$b")" build_pane
         ;;
+      resume-pane)
+        parse_pane "$(pane_record "$1" "$a" "$b" "$c")"
+        resumes="$resumes$(us_record "$e" "$P_PATH" "$d" \
+          "pane $(show_name "$a"):$b.$c$US$(describe_claude_args '  ')")$NL"
+        ;;
+      ok-pane | differs-pane | skip-pane)
+        printf 'pane %s:%s.%s: %s\n' "$(show_name "$a")" "$b" "$c" "$(pane_step_text "$action" "$d" "$e")" ;;
     esac
   done <<EOF
 $PLAN
 EOF
 
-  # Launchers and Claude sessions start once the layout is built. Records,
-  # since a cwd can hold a newline.
-  each_record "$launches" run_launcher
-
+  # The parks go first, so nothing after them, which may fail, can leave one
+  # behind.
   for park in $parks; do
     ts_tmux kill-window -t "$park" 2>/dev/null
   done
+
+  # Launchers and Claude sessions start once the layout is built. Records,
+  # since a cwd can hold a newline.
+  each_record "$launches" run_launcher
+  if [ -n "$resumes" ]; then
+    process_reader
+    live=$(live_panes)
+    each_record "$resumes" resume_in_pane
+  fi
+  return 0
+}
+
+# Replaces a pane's process with what tmux runs in a new window, in <cwd>:
+# the session's default-command through default-shell -c when it is set,
+# otherwise default-shell as a login shell. respawn-pane given no command
+# re-runs the pane's own start command, which can be anything the pane was
+# opened with (a Claude, say), so the shell is always named. tmux marks a new
+# window's login shell with a leading '-' in argv0, which respawn-pane cannot
+# set; -l asks every shell in IDLE_SHELLS for the same. The formats read the
+# options as the pane's session sees them, its own value or the global one.
+respawn_shell() { # <pane id> <cwd>
+  local opts shell command
+  opts=$(ts_tmux display-message -p -t "$1" "#{default-shell}$US#{default-command}") || return 1
+  shell=${opts%%"$US"*} command=${opts#*"$US"}
+  [ -n "$shell" ] || return 1
+  if [ -n "$command" ]; then
+    ts_tmux respawn-pane -k -t "$1" -c "$2" "$shell" -c "$command"
+  else
+    ts_tmux respawn-pane -k -t "$1" -c "$2" "$shell" -l
+  fi
+}
+
+# A resume-pane step, carried out: the pane is checked again, its shell is
+# replaced by a fresh one in the saved cwd (respawn_shell), and
+# `claude --resume <id>` is typed into that. The old shell may have a
+# half-typed line, a read waiting, or a vi mode on; a fresh shell's prompt is
+# known to be empty. Claude is typed, not passed to respawn-pane, so it runs
+# as the interactive shell's child: under a non-interactive parent there is
+# no job control, and Ctrl-Z wedges the pane. Any failure skips this pane,
+# saying why, and the restore goes on. The record is pane id, cwd, session
+# id, where (for messages), and the started-with line.
+resume_in_pane() { # <record>, for execute_plan, which sets live
+  local IFS pane path id where shown lsid lwi lpi lpane lpid lmode lcmd why
+  IFS=$US
+  set -f
+  # shellcheck disable=SC2086 # split on US, on purpose
+  set -- $1$US
+  set +f
+  unset IFS
+  pane=$1 path=$2 id=$3 where=$4 shown=${5-}
+  if [ ! -e "$path" ]; then
+    why='dir missing'
+  else
+    lpane=''
+    while IFS=$US read -r lsid lwi lpi lpane lpid lmode lcmd; do
+      [ "$lpane" = "$pane" ] && break
+      lpane=''
+    done <<EOF
+$live
+EOF
+    if [ -z "$lpane" ]; then
+      why='the pane is gone'
+    else
+      why=$(pane_not_idle "$lpid" "$lmode" "$lcmd")
+    fi
+  fi
+  if [ -z "$why" ] && ! respawn_shell "$pane" "$path"; then
+    why='tmux could not respawn the pane'
+  fi
+  if [ -z "$why" ] && ! { ts_tmux send-keys -t "$pane" -l "claude --resume $id" && ts_tmux send-keys -t "$pane" Enter; }; then
+    why='tmux could not type into the pane'
+  fi
+  if [ -n "$why" ]; then
+    printf '%s: skip claude --resume %s: %s\n' "$where" "$id" "$why"
+    RESUME_SKIPPED=$((RESUME_SKIPPED + 1))
+  else
+    printf '%s: ran claude --resume %s\n' "$where" "$id"
+    RESUMED=$((RESUMED + 1))
+  fi
+  [ -n "$shown" ] && printf '%s\n' "$shown"
   return 0
 }
 
@@ -1221,16 +1482,17 @@ cmd_restore() {
   file=$(snapshot_find "$TS_LABEL") || die "no snapshot for '$TS_LABEL' in $(snapshot_dir "$TS_LABEL")"
   panes=$(snapshot_panes "$file")
   plan_for_server "$panes" || exit 1
+  plan_claude_panes "$panes" || exit 1
 
   if [ "$APPLY" != 1 ]; then
     printf 'DRY RUN: no changes will be made (pass --apply to commit)\n'
     describe_plan "$panes"
-    note "would create $(plan_count create-session) session(s), $(plan_count create-window) window(s); skip $(plan_count skip-window) existing"
+    note "would create $(plan_count create-session) session(s), $(plan_count create-window) window(s); skip $(plan_count skip-window) existing$(pane_summary)"
     return 0
   fi
 
   execute_plan "$panes"
-  note "restore complete from $file: created $(plan_count create-window) window(s), skipped $(plan_count skip-window)"
+  note "restore complete from $file: created $(plan_count create-window) window(s), skipped $(plan_count skip-window)$(pane_summary applied)"
 }
 
 # ── status ───────────────────────────────────────────────────────────────────
