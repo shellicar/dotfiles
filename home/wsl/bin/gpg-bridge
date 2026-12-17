@@ -32,8 +32,9 @@ if [ "${1:-}" = --connect ]; then
   exec "$RELAY_EXE" -ei -ep -a "$RELAY_SOCKET"
 fi
 
-# wslvar costs about 200ms, so it runs once at start, not per connection.
-RELAY_EXE="${GPG_BRIDGE_RELAY:-$(gpg_bridge_relay_path || true)}"
+# The service's environment, recorded once by gpg-bridge-install.
+RELAY_EXE="${GPG_BRIDGE_RELAY:-$(gpg_bridge_setting GPG_BRIDGE_RELAY || true)}"
+RELAY_SOCKET="${GPG_BRIDGE_SOCKET:-$(gpg_bridge_setting GPG_BRIDGE_SOCKET || true)}"
 
 if [ ! -x "$RELAY_EXE" ]; then
   echo "gpg-bridge: relay not found or not executable: $RELAY_EXE" >&2
@@ -41,13 +42,11 @@ if [ ! -x "$RELAY_EXE" ]; then
   exit 1
 fi
 
-# npiperelay wants forward slashes.
-if ! win_local=$(gpg_bridge_win_var LOCALAPPDATA); then
-  echo "gpg-bridge: could not read LOCALAPPDATA from Windows" >&2
+if [ -z "$RELAY_SOCKET" ]; then
+  echo "gpg-bridge: the Windows agent's socket is not recorded" >&2
+  echo "  run gpg-bridge-install --apply" >&2
   exit 1
 fi
-# shellcheck disable=SC1003  # '\\' is one backslash for tr, not an escaped quote
-RELAY_SOCKET="$(printf '%s' "$win_local" | tr '\\' '/')/gnupg/S.gpg-agent"
 
 # socat splits an EXEC command on spaces even inside quotes, so the paths reach
 # each connection through the environment of a SYSTEM shell.

@@ -16,6 +16,9 @@ trap 'rm -rf "$tmp"' EXIT
 sudo apt-get update
 # shellcheck disable=SC2046
 sudo apt-get install -y $(grep -vE '^[[:space:]]*(#|$)' "$DIR/packages")
+#    ICU for GitVersion: the newest libicuNN this release's archive has.
+icu=$(apt-cache search --names-only '^libicu[0-9]+$' | cut -d' ' -f1 | sort -V | tail -n 1)
+if [ -n "$icu" ]; then sudo apt-get install -y "$icu"; else echo "No libicuNN package found; GitVersion will not start" >&2; fi
 
 # 2. Homebrew, into its default prefix /home/linuxbrew/.linuxbrew.
 #    NONINTERACTIVE=1 makes the installer run `sudo -n`, which aborts when sudo

@@ -17,10 +17,9 @@ build-essential
 procps
 file
 
-# GitVersion aborts at start without ICU, which a bare Ubuntu 24.04 does not
-# have. The name carries the ICU major, so another Ubuntu release may need a
-# different one.
-libicu74
+# ICU (GitVersion aborts at start without it) is not listed here: its package
+# name carries the ICU major (libicu74 on 24.04, libicu78 on 26.04), so
+# setup.sh installs whichever libicuNN this release has.
 
 # pnpm's binary will not start without it.
 libatomic1

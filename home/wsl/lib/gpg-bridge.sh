@@ -42,26 +42,48 @@ gpg_bridge_start_agent() {
   "$(gpg_bridge_system32 "$GPG_BRIDGE_CONHOST")" --headless "$GPG_BRIDGE_WIN_GPGCONF" --launch gpg-agent </dev/null
 }
 
-# A Windows environment variable holding a path. Returns 1 when interop is
-# down, which wslvar reports on stdout with exit status 0, so the answer is
-# accepted only when it looks like a drive path.
-gpg_bridge_win_var() {
-  value=$(wslvar "$1" 2>/dev/null || true)
+# The bridge's Windows paths, recorded once by gpg-bridge-install as the
+# service's environment, in a drop-in outside the dotfiles: they hold this
+# machine's Windows user name, which is never committed.
+GPG_BRIDGE_DROPIN="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$GPG_BRIDGE_SERVICE.d/windows-paths.conf"
+
+# One recorded setting: GPG_BRIDGE_RELAY (WSL path), GPG_BRIDGE_SOCKET (Windows
+# path, forward slashes) or GPG_BRIDGE_WIN_APPDATA (WSL path). Returns 1 when it
+# isn't recorded.
+gpg_bridge_setting() {
+  value=$(sed -n "s/^Environment=$1=//p" "$GPG_BRIDGE_DROPIN" 2>/dev/null | head -n 1)
+  [ -n "$value" ] || return 1
+  printf '%s\n' "$value"
+}
+
+gpg_bridge_relay_path() {
+  gpg_bridge_setting GPG_BRIDGE_RELAY
+}
+
+# Asks Windows for a variable holding a path. Only gpg-bridge-install calls it,
+# once, to record the paths. cmd.exe warns and falls back when started from a
+# Linux directory, so it starts from C:.
+gpg_bridge_ask_windows() {
+  value=$(cd /mnt/c && "$(gpg_bridge_system32 cmd.exe)" /d /c "echo %$1%" </dev/null 2>/dev/null | tr -d '\r' || true)
   case "$value" in
     [A-Za-z]:\\*) printf '%s\n' "$value" ;;
     *) return 1 ;;
   esac
 }
 
-# The same, as a WSL path.
-gpg_bridge_win_dir() {
-  value=$(gpg_bridge_win_var "$1") || return 1
-  wslpath -u "$value"
-}
-
-gpg_bridge_relay_path() {
-  profile=$(gpg_bridge_win_dir USERPROFILE) || return 1
-  echo "$profile/bin/npiperelay.exe"
+# Looks the paths up from Windows and writes the drop-in.
+gpg_bridge_record_paths() {
+  profile=$(gpg_bridge_ask_windows USERPROFILE) || return 1
+  local_appdata=$(gpg_bridge_ask_windows LOCALAPPDATA) || return 1
+  appdata=$(gpg_bridge_ask_windows APPDATA) || return 1
+  mkdir -p "$(dirname "$GPG_BRIDGE_DROPIN")"
+  {
+    echo "# Written by gpg-bridge-install from Windows' own variables; not in the dotfiles."
+    echo "[Service]"
+    echo "Environment=GPG_BRIDGE_RELAY=$(wslpath -u "$profile")/bin/npiperelay.exe"
+    echo "Environment=GPG_BRIDGE_SOCKET=$(printf '%s' "$local_appdata" | tr '\\' '/')/gnupg/S.gpg-agent"
+    echo "Environment=GPG_BRIDGE_WIN_APPDATA=$(wslpath -u "$appdata")"
+  } > "$GPG_BRIDGE_DROPIN"
 }
 
 # ok, missing or mismatch. A present but wrong or truncated relay is replaced,
@@ -135,13 +157,25 @@ gpg_bridge_install() {
   # environment variables.
   grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null || { echo "$tool: WSL only" >&2; return 2; }
 
-  for cmd in wslvar wslpath socat curl sha256sum systemctl gpgconf gpg; do
+  for cmd in wslpath socat curl sha256sum systemctl gpgconf gpg; do
     command -v "$cmd" >/dev/null 2>&1 || { echo "$tool: missing $cmd" >&2; return 1; }
   done
 
   gpg_bridge_systemd_running || { echo "$tool: systemd --user is not running" >&2; return 1; }
 
-  relay=$(gpg_bridge_relay_path) || { echo "$tool: could not read USERPROFILE from Windows" >&2; return 1; }
+  # The Windows paths are looked up once, by --apply, and recorded; the plan
+  # alone only asks for the profile folder, to show where the relay goes.
+  record=0
+  if ! relay=$(gpg_bridge_relay_path); then
+    record=1
+    if [ "$apply" -eq 1 ]; then
+      gpg_bridge_record_paths || { echo "$tool: could not read the Windows paths" >&2; return 1; }
+      relay=$(gpg_bridge_relay_path)
+    else
+      profile=$(gpg_bridge_ask_windows USERPROFILE) || { echo "$tool: could not read USERPROFILE from Windows" >&2; return 1; }
+      relay="$(wslpath -u "$profile")/bin/npiperelay.exe"
+    fi
+  fi
   relay_state=$(gpg_bridge_relay_state "$relay")
   need_mask=$(gpg_bridge_unmasked_units)
   need_service=0
@@ -149,6 +183,11 @@ gpg_bridge_install() {
 
   # The plan lists only what is left to change.
   echo "plan: bridge gpg-agent to the Windows agent"
+  if [ "$record" -eq 1 ]; then
+    echo "  paths        looked up from Windows once, recorded in $GPG_BRIDGE_DROPIN"
+  else
+    echo "  paths        already recorded in $GPG_BRIDGE_DROPIN"
+  fi
   echo "  relay        $relay"
   case "$relay_state" in
     ok)       echo "               already present, SHA-256 matches" ;;

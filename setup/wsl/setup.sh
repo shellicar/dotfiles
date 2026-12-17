@@ -10,6 +10,9 @@ DOTFILES=$(cd "$DIR/../.." && pwd)
 sudo apt-get update
 # shellcheck disable=SC2046
 sudo apt-get install -y $(grep -vE '^[[:space:]]*(#|$)' "$DIR/packages")
+#    wslu where this release's archive has it (24.04 does, 26.04 does not);
+#    home/wsl/bin/wslvar and wslview stand in otherwise.
+if apt-cache show wslu >/dev/null 2>&1; then sudo apt-get install -y wslu; fi
 
 # 2. Reach the card held by the Windows gpg-agent. Needs gpg-bridge.service
 #    already linked into $HOME by install.sh.

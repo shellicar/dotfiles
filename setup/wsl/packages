@@ -1,8 +1,8 @@
 # APT packages WSL needs on top of setup/linux/packages.
 
-# wslu: wslvar reads Windows variables for the gpg-bridge, and wslview is
-# BROWSER, so removing the bridge doesn't make wslu removable.
-wslu
+# wslu (wslvar for the gpg-bridge, wslview as BROWSER) is not listed here:
+# Ubuntu 26.04's archive no longer has it, so setup.sh installs it where the
+# archive does, and home/wsl/bin/wslvar and wslview stand in where it doesn't.
 
 # socat: the gpg-bridge's relay.
 socat

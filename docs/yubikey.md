@@ -520,8 +520,9 @@ systemctl --user unmask gpg-agent.socket gpg-agent-extra.socket gpg-agent-ssh.so
 systemctl --user enable --now gpg-agent.socket gpg-agent-extra.socket gpg-agent-ssh.socket gpg-agent-browser.socket
 sed -i '/^no-autostart$/d' ~/.gnupg/gpg.conf
 reg.exe delete 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v gpg-agent /f
-rm "$(wslpath -u "$(wslvar APPDATA)")/gnupg/gpg-agent.conf"
-rm "$(wslpath -u "$(wslvar USERPROFILE)")/bin/npiperelay.exe"
+rm "$(sed -n 's/^Environment=GPG_BRIDGE_WIN_APPDATA=//p' ~/.config/systemd/user/gpg-bridge.service.d/windows-paths.conf)/gnupg/gpg-agent.conf"
+rm "$(sed -n 's/^Environment=GPG_BRIDGE_RELAY=//p' ~/.config/systemd/user/gpg-bridge.service.d/windows-paths.conf)"
+rm -r ~/.config/systemd/user/gpg-bridge.service.d
 ```
 
 The Windows agent keeps the 400-day cache TTL until it is reloaded or restarted after

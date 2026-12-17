@@ -76,8 +76,8 @@ remove_cron() {
 # Without it the Windows agent runs its out-of-the-box cache (10 minutes /
 # 2 hours); the card should only need its PIN once.
 configure_windows_agent_conf() {
-  appdata=$(gpg_bridge_win_dir APPDATA) || {
-    echo "  BLOCKED: could not read APPDATA from Windows, so the Windows gpg-agent.conf was not written" >&2
+  appdata=$(gpg_bridge_setting GPG_BRIDGE_WIN_APPDATA) || {
+    echo "  BLOCKED: the Windows paths are not recorded (run gpg-bridge-install --apply), so the Windows gpg-agent.conf was not written" >&2
     blocked=1
     return 0
   }
@@ -173,11 +173,11 @@ reset_agent() {
   gpgconf --kill gpg-agent
 
   # Waited out so the start does not find the old agent still exiting.
-  local_appdata=$(gpg_bridge_win_dir LOCALAPPDATA) || {
-    echo "ERROR: could not read LOCALAPPDATA from Windows" >&2
+  win_socket=$(gpg_bridge_setting GPG_BRIDGE_SOCKET) || {
+    echo "ERROR: the Windows paths are not recorded: run gpg-bridge-install --apply" >&2
     exit 1
   }
-  win_socket="$local_appdata/gnupg/S.gpg-agent"
+  win_socket=$(wslpath -u "$win_socket")
   waited=0
   while [ -e "$win_socket" ] && [ "$waited" -lt 50 ]; do
     sleep 0.1
@@ -235,7 +235,7 @@ doctor_checks() {
 
   echo ""
   echo "Bridge"
-  for cmd in socat wslvar wslpath systemctl sha256sum; do
+  for cmd in socat wslpath systemctl sha256sum; do
     check_command "$cmd"
   done
   doctor_systemd
@@ -257,7 +257,7 @@ doctor_checks() {
 
   if ! relay=$(gpg_bridge_relay_path); then
     check_unknown "the relay, the startup entry and the Windows gpg-agent.conf" \
-      "Windows interop is not available here: wslvar could not read USERPROFILE"
+      "the Windows paths are not recorded: run gpg-bridge-install --apply"
     return 0
   fi
   case $(gpg_bridge_relay_state "$relay") in
@@ -280,10 +280,10 @@ doctor_checks() {
     *) check_unknown "the startup entry" "reg.exe: $err" ;;
   esac
 
-  appdata=$(gpg_bridge_win_dir APPDATA) || appdata=''
+  appdata=$(gpg_bridge_setting GPG_BRIDGE_WIN_APPDATA) || appdata=''
   win_agent_conf="$appdata/gnupg/gpg-agent.conf"
   if [ -z "$appdata" ]; then
-    check_unknown "the Windows gpg-agent.conf" "could not read APPDATA from Windows"
+    check_unknown "the Windows gpg-agent.conf" "the Windows paths are not recorded: run gpg-bridge-install --apply"
   elif [ -f "$win_agent_conf" ] && [ "$(cat "$win_agent_conf")" = "$(windows_agent_conf_text)" ]; then
     check_ok "Windows gpg-agent.conf caches for ${CACHE_TTL_HARDWARE}s"
   else
