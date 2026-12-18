@@ -178,8 +178,9 @@ count_records() { # <records>
 #
 # Each server label has its own directory. Inside it, a double buffer: the new
 # snapshot is written to a per-process temp, the current front is copied aside
-# to previous.snap, then the temp is renamed over current.snap. current.snap is
-# never absent or half-written once it exists.
+# to previous.snap when its panes differ from the new one's, then the temp is
+# renamed over current.snap. current.snap is never absent or half-written once
+# it exists.
 #
 # The format: the first line is SNAP_HEADER; the second is 'saved ' and the
 # save time as local 'YYYY-MM-DD HH:MM' (no zone: reading a file's mtime, or
@@ -332,10 +333,17 @@ snapshot_write() { # <label> <save time> <pane records>
     SAVE_ERROR="cannot write $draw: $err"
     return 1
   fi
+  # previous.snap is the last layout that differed from the current one, not
+  # the save before this one: the copy is made only when the pane records (all
+  # but the version and saved lines) change. So a layout lost by accident, then
+  # saved over and over unchanged, stays in previous.snap until the panes change
+  # again.
+  #
   # TODO(claude): undecided: what happens to a current.snap this does not read
   # (another version, or damaged). For now it is not copied over previous.snap,
   # which keeps the last good previous, and the new save replaces it.
-  if [ -f "$front" ] && snapshot_accepts "$front" quiet; then
+  if [ -f "$front" ] && snapshot_accepts "$front" quiet &&
+    [ "$(sed 1,2d "$front")" != "$(sed 1,2d "$draw")" ]; then
     if ! err=$(cp -p "$front" "$back" 2>&1); then
       rm -f "$draw"
       SAVE_ERROR="cannot copy $front to $back: $err"
@@ -877,13 +885,16 @@ save_server() {
   has_separator "$raw" || { save_failed "$(separator_error)"; return 1; }
   records_complete "$raw" || { save_failed "tmux's pane listing ended inside a pane record"; return 1; }
 
-  # A lone pane is an empty server just started, or a crash that left nothing.
-  # Saving it would overwrite the last good snapshot with nothing worth
-  # restoring. Not a failure: @snapshot-error is left as it is. A whole-server
-  # single pane is refused as a failsafe backstop; the status bar's staleness
-  # gate mirrors this predicate so such a server is never flagged.
-  if [ "$(count_records "$raw")" -eq 1 ]; then
-    note "server '$TS_LABEL' has a single pane (fresh/empty), not saving"
+  # A lone pane in a server that has never saved is an empty server just
+  # started, or a new server after a crash. Saving it would overwrite the last
+  # good snapshot with nothing worth restoring. Not a failure: @snapshot-error is
+  # left as it is. Once a server has saved, a lone pane is the layout the user
+  # chose and is saved like any other; holding it stopped autosave until a
+  # second pane opened, and the status bar then showed a false SNAPSHOT STALE.
+  # The status bar's staleness gate mirrors this predicate.
+  if [ "$(count_records "$raw")" -eq 1 ] &&
+    [ -z "$(ts_tmux display-message -p '#{@snapshot-last-save}' 2>/dev/null)" ]; then
+    note "server '$TS_LABEL' has a single pane and has never saved (fresh/empty), not saving"
     return 0
   fi
 

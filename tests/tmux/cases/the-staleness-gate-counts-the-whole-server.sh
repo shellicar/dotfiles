@@ -1,10 +1,12 @@
 #!/bin/sh
-# The staleness gate counts the whole server, not the attached session. A client
-# attached to a single-pane, single-window session of a server that is non-trivial
-# elsewhere must still see SNAPSHOT STALE when a save is overdue: that client's
-# own session looks trivial, but the server is not, and the server is what the
-# sweep saves. A per-session gate would wrongly suppress the warning from this
-# exact view, which is the silent failure #71 exists to surface.
+# The staleness gate counts the whole server, not the attached session. The count
+# decides only for a server that has never saved (one that has saved warns at
+# any size), so the server here has never saved and started long ago. A client
+# attached to a single-pane, single-window session of a server that is
+# non-trivial elsewhere must still see SNAPSHOT STALE: that client's own session
+# looks trivial, but the server is not, and the server is what the sweep saves.
+# A per-session gate would wrongly suppress the warning from this exact view,
+# which is the silent failure #71 exists to surface.
 set -u
 # The path exists only inside the container, where run.sh mounts it.
 # shellcheck source=../lib.sh
@@ -17,13 +19,15 @@ tm split-window -h -t big:0 -c /work/b
 tm new-session -d -s solo -x 200 -y 50 -c /work/a
 settle
 
-grep '^set -g status-right ' /repo/home/common/.tmux.conf > /work/status.conf
-[ -s /work/status.conf ] || fail "no status-right line in .tmux.conf"
+# status-right as .tmux.conf sets it, with #{start_time} replaced by a time
+# 1000s ago, since a server cannot be made to have started then. No save is
+# recorded, so the age comes from that start time and the pane count decides.
+grep '^set -g status-right ' /repo/home/common/.tmux.conf |
+  sed "s/#{start_time}/$(( $(date +%s) - 1000 ))/" > /work/status.conf
+grep -q 'SNAPSHOT STALE' /work/status.conf || fail "no status-right line in .tmux.conf"
 tm source-file /work/status.conf || fail "the status-right line does not load"
 tm set -g status-interval 1
-
-# A save well past the threshold.
-tm set-option -s @snapshot-last-save "$(( $(date +%s) - 1000 ))"
+tm set-option -su @snapshot-last-save
 
 # Attach a real client to the single-pane session. An outer tmux hosts a pane
 # that attaches to it, and capturing the outer pane reads the inner client's

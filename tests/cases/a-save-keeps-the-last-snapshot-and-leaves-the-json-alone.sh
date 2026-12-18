@@ -7,7 +7,7 @@ REPO=$(cd "$TESTS/.." && pwd)
 # shellcheck source=../fake-tmux.sh
 . "$TESTS/fake-tmux.sh"
 
-describe 'a save moves current.snap to previous.snap, writes the new one, and never touches the JSON files'
+describe 'a save of changed panes moves current.snap to previous.snap, writes the new one, and never touches the JSON files'
 
 FAKE_SESSIONS="\$0$FUS
 \$1${FUS}a:b"

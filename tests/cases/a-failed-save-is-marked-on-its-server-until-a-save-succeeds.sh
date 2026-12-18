@@ -17,6 +17,8 @@ tmux_says() {
   [ $? -eq 2 ] || return 1
   fake_option "$@" && return 0
   [ $? -eq 2 ] || return 1
+  fake_display "$@" && return 0
+  [ $? -eq 2 ] || return 1
   fail "unexpected: tmux $*"
 }
 
@@ -36,7 +38,8 @@ save_server >/dev/null 2>&1 && fail "a save that could not write succeeded"
 fake_option_is_set @snapshot-error || fail "the failed save did not set @snapshot-error"
 assert_contains "$(fake_option_value @snapshot-error)" "cannot create $dir"
 
-# One pane is skipped, not failed: the mark stays.
+# One pane in a server that has never saved is skipped, not failed: the mark
+# stays.
 saved_panes=$FAKE_PANES
 FAKE_PANES=$(printf '%s\n' "$saved_panes" | sed -n 1p)
 save_server >/dev/null 2>&1 || fail "a skipped save failed"

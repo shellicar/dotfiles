@@ -3,13 +3,14 @@
 # pure tmux format (no #(), so no socket and no shell-out): it shows once the
 # last save is older than the threshold, is empty while the save is current, and
 # before the first save falls back to #{start_time} so a new server is not
-# flagged. It is gated on the whole server being non-trivial (its panes across
-# every session and window), mirroring save's own single-pane refusal: a server
-# with one pane in all is never saved, so an always-old time must not warn. The
-# count is whole-server, not per-session, so a trivial session of a non-trivial
-# server is still warned. Because the segment needs no socket, the server keeps
-# rendering it even after its socket is deleted; the last step shows that against
-# a real attached client.
+# flagged. A server that has never saved is gated on being non-trivial (its
+# panes across every session and window), mirroring save's refusal of a single
+# pane in such a server: it is not saved, so an always-old time must not warn.
+# Once a server has saved it is saved at any size, so a single pane with an old
+# save warns. The count is whole-server, not per-session, so a trivial session
+# of a non-trivial server is still warned. Because the segment needs no socket,
+# the server keeps rendering it even after its socket is deleted; the last step
+# shows that against a real attached client.
 set -u
 # The path exists only inside the container, where run.sh mounts it.
 # shellcheck source=../lib.sh
@@ -39,17 +40,33 @@ tm set-option -s @snapshot-last-save "$(( $(date +%s) - 1000 ))"
 case $(shown main:0.0) in *'SNAPSHOT STALE'*) ;; *) fail "an old save does not show stale on a non-trivial server: $(shown main:0.0)" ;; esac
 ok "an old save shows on a non-trivial server: $(shown main:0.0)"
 
-# A separate server with a single session, window and pane is trivial as a whole,
-# so the same old save does not warn it. (A trivial session of a non-trivial
-# server would still warn; the gate counts the whole server, not one session.)
+# A separate server with a single session, window and pane. It has saved
+# before, so the same old save warns it: a server that has saved is saved at any
+# size, and the sweep not keeping up is worth showing.
 T2=trivial
 tmux -L "$T2" -f /dev/null new-session -d -s only -x 200 -y 50
 tmux -L "$T2" source-file /work/status.conf || fail "status-right did not load on the trivial server"
 tmux -L "$T2" set-option -s @snapshot-last-save "$(( $(date +%s) - 1000 ))"
 triv=$(tmux -L "$T2" display-message -p -t only:0.0 "$(tmux -L "$T2" show -gv status-right)")
+case $triv in *'SNAPSHOT STALE'*) ;; *) fail "an old save does not warn a single-pane server that has saved: $triv" ;; esac
+ok "an old save warns a single-pane server that has saved"
+
+# Never saved, and started long ago. A server cannot be made to have started
+# 1000s ago, so #{start_time} in the format is replaced by that time; the rest
+# of the format is .tmux.conf's own. The single-pane server is not warned (save
+# holds it), and the two-pane one is.
+tmux -L "$T2" set-option -su @snapshot-last-save
+old_start=$(tmux -L "$T2" show -gv status-right | sed "s/#{start_time}/$(( $(date +%s) - 1000 ))/")
+triv=$(tmux -L "$T2" display-message -p -t only:0.0 "$old_start")
 tmux -L "$T2" kill-server 2>/dev/null
-case $triv in *'SNAPSHOT STALE'*) fail "an old save warns a trivial single-pane server: $triv" ;; esac
-ok "an old save does not warn a trivial single-pane server (whole-server gate)"
+case $triv in *'SNAPSHOT STALE'*) fail "a single-pane server that never saved is warned: $triv" ;; esac
+ok "a single-pane server that has never saved is not warned (whole-server gate)"
+tm set-option -su @snapshot-last-save
+case $(tm display-message -p -t main:0.0 "$old_start") in
+  *'SNAPSHOT STALE'*) ;;
+  *) fail "a two-pane server that never saved, started long ago, is not warned" ;;
+esac
+ok "a two-pane server that has never saved and started long ago is warned"
 
 # A current save (now): not stale.
 tm set-option -s @snapshot-last-save "$(date +%s)"
