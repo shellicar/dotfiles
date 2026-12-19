@@ -15,7 +15,7 @@ ps() {
   printf '%s\n' \
     '    1     0 /sbin/launchd' \
     '  510     1 -zsh' \
-    '  620   510 node   /Users/me/very long/start-v2.mjs  --x' \
+    '  620   510 node   /Users/me/very long/server.mjs  --x' \
     ' 6201   620 /bin/sleep 5' \
     '   62   510 node other.mjs'
 }
@@ -23,10 +23,12 @@ ps() {
 PROC_ROOT=$WORK/no-proc
 process_reader
 assert_eq "$READER" ps
-assert_eq "$(ps_command 620)" 'node   /Users/me/very long/start-v2.mjs  --x'
+assert_eq "$(ps_command 620)" 'node   /Users/me/very long/server.mjs  --x'
 assert_eq "$(ps_children 510)" "620${NL}62"
 assert_eq "$(ps_children 62)" ''
 
-# "very long/start-v2.mjs" splits into words; the basename is still found.
-assert_eq "$(detect_launcher 510)" start-v2.mjs
+assert_eq "$(walk_tree 510)" "510 -zsh
+620 node   /Users/me/very long/server.mjs  --x
+62 node other.mjs
+6201 /bin/sleep 5"
 assert_eq "$(wc -l < "$PS_CALLS" | tr -d ' ')" 1

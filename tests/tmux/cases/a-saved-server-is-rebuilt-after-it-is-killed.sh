@@ -24,20 +24,20 @@ before=$(state)
 
 run -L "$L" save || fail "save failed"
 [ -f "$SNAP/current.snap" ] || fail "no current.snap"
-[ "$(sed -n 1p "$SNAP/current.snap")" = 'tmux-snapshot 2' ] || fail "the first line is not the version line"
+[ "$(sed -n 1p "$SNAP/current.snap")" = 'tmux-snapshot 3' ] || fail "the first line is not the version line"
 sed -n 2p "$SNAP/current.snap" | grep -Eqx 'saved [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}' ||
   fail "the second line is not the save time: $(sed -n 2p "$SNAP/current.snap")"
 [ "$(grep -c '^saved ' "$SNAP/current.snap")" = 1 ] || fail "the save time is written more than once"
 ok "saved with the version line, then the save time once: $(sed -n 2p "$SNAP/current.snap")"
-# No pane runs a launcher, so every record ends in an empty eighth field, and
-# the restore below reads them with this container's own sh. The user options
-# set above are not in the file.
+# No pane runs a Claude, so every record ends in three empty fields, and the
+# restore below reads them with this container's own sh. The user options set
+# above are not in the file.
 US=$(printf '\037')
 RS=$(printf '\036')
 fields=$(sed 1,2d "$SNAP/current.snap" | awk -v RS="$RS" -F "$US" '{ sub(/^\n/, "") } NF { print NF }' | sort -u)
-[ "$fields" = 8 ] || fail "the pane records do not all have 8 fields: $fields"
-grep -q "${US}${RS}\$" "$SNAP/current.snap" || fail "no pane record ends in an empty launcher"
-ok "every pane record has 8 fields, the last one empty"
+[ "$fields" = 9 ] || fail "the pane records do not all have 9 fields: $fields"
+grep -q "${US}${US}${US}${RS}\$" "$SNAP/current.snap" || fail "no pane record ends in three empty fields"
+ok "every pane record has 9 fields, the last three empty"
 grep -Eq 'Build logs|colour33|busy|watcher|tail -f' "$SNAP/current.snap" &&
   fail "a user option's value was saved"
 ok "no user option's value was saved"

@@ -2,7 +2,7 @@
 # library, on a machine with nothing running.
 #
 # A case then says what is live (fake_pane, fake_proc, fake_claude_session),
-# what was saved (saved_shell, saved_claude, saved_launcher), and which of
+# what was saved (saved_shell, saved_claude, saved_claude_as), and which of
 # tmux's commands may be used (TMUX_ANSWERS).
 
 # The source paths below are from a case, in cases/, since that is the file being

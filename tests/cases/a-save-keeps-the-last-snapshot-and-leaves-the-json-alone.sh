@@ -20,18 +20,18 @@ fake_pane '' 0:one 0 /a 101 sh
 out=$(save_server 2>/dev/null) || fail "first save failed"
 first=$(cat "$SNAP_DIR/current.snap")
 
-# The summary names the "" session so it can be seen.
-assert_contains "$out" "\"\"${NL}  0  one  (1 pane)"
+# The summary names the "" session so it can be seen, and each pane's cwd.
+assert_contains "$out" "\"\"${NL}  0  one  (1 pane)${NL}       0  /a$NL"
 
 # The save time once, on its own line; then the panes sorted, the "" session
-# first, every field where it belongs, the empty launcher at the end included.
+# first, every field where it belongs, the empty ones at the end included.
 case $(sed -n 2p "$SNAP_DIR/current.snap") in
   'saved '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' '[0-9][0-9]:[0-9][0-9]) ;;
   *) fail "the second line is not the save time: $(sed -n 2p "$SNAP_DIR/current.snap")" ;;
 esac
 assert_eq "$(written_panes)" \
-  "$(snap_record '' 0 one lay 0 /a sh '')
-$(snap_record a:b 2 two lay 0 /b sh '')"
+  "$(snap_record '' 0 one lay 0 /a '' '' '')
+$(snap_record a:b 2 two lay 0 /b '' '' '')"
 
 fake_pane '' 0:one 1 /c 103 sh
 save_server >/dev/null 2>&1 || fail "second save failed"

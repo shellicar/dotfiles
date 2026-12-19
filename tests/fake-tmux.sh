@@ -239,22 +239,24 @@ snap_line() {
   printf '%s\n' "$*"
 }
 
-# What a save writes for a pane, by what the pane was running: a plain shell, a
-# Claude Code session (with the arguments after `claude`), or the launcher. A
-# case uses these for the snapshot it restores and for the one it expects.
+# What a save writes for a pane, by what the pane was running: a plain shell, or
+# a Claude Code session (with the arguments after `claude`). A case uses these
+# for the snapshot it restores and for the one it expects.
 saved_shell() { # <session> <window index>[:<window name>] <pane index> [cwd]
-  saved_pane "$1" "$2" "$3" "${4:-/}" ''
+  saved_pane "$1" "$2" "$3" "${4:-/}" '' '' ''
 }
 
 saved_claude() { # <session> <window index>[:<window name>] <pane index> <cwd> <session id> [argument...]
-  local session window pane cwd id
-  session=$1 window=$2 pane=$3 cwd=$4 id=$5
-  shift 5
-  saved_pane "$session" "$window" "$pane" "$cwd" "claude $id" claude "$@"
+  saved_claude_as claude '' "$@"
 }
 
-saved_launcher() { # <session> <window index>[:<window name>] <pane index> <cwd>
-  saved_pane "$1" "$2" "$3" "$4" start-v2.mjs
+# The same for a Claude with another start, such as an orchestrator-launch, or
+# with a config folder of its own.
+saved_claude_as() { # <start> <config folder> <saved_claude's arguments...>
+  local start config session window pane cwd id
+  start=$1 config=$2 session=$3 window=$4 pane=$5 cwd=$6 id=$7
+  shift 7
+  saved_pane "$session" "$window" "$pane" "$cwd" "$start" "$id" "$config" claude "$@"
 }
 
 # The order of a saved pane's fields, for the three above.
@@ -262,7 +264,7 @@ saved_pane() { # <session> <window index>[:<window name>] <pane index> <cwd> <fi
   local session window pane cwd
   session=$1 window=$2 pane=$3 cwd=$4
   shift 4
-  snap_record "$session" "${window%%:*}" "$(window_name "$window")" "$PANE_LAYOUT" "$pane" "$cwd" "$PANE_COMMAND" "$@"
+  snap_record "$session" "${window%%:*}" "$(window_name "$window")" "$PANE_LAYOUT" "$pane" "$cwd" "$@"
 }
 
 # A pane record from its fields as the file holds them, ended by RS and a
@@ -275,6 +277,15 @@ snap_record() { # <field...>
 
 # A snapshot file in the format: the version line, the saved line, the panes.
 snap_file() { # <file> <pane records>
+  mkdir -p "${1%/*}"
+  printf 'tmux-snapshot 3\nsaved 2026-10-09 12:00\n%s\n' "$2" > "$1"
+}
+
+# The same as version 2 was written. Its records are snap_record's, with the
+# first six fields, the foreground command, then a launcher or 'claude <session
+# id>' and the arguments, or in the older form @title, @colour, @state, @role
+# and @status.
+snap_file_v2() { # <file> <version 2 pane records>
   mkdir -p "${1%/*}"
   printf 'tmux-snapshot 2\nsaved 2026-10-09 12:00\n%s\n' "$2" > "$1"
 }
@@ -422,13 +433,31 @@ fake_proc() { # <pid> <start time> <children> <argv...>
   for arg in "$@"; do printf '%s\000' "$arg" >> "$PROC_ROOT/$pid/cmdline"; done
 }
 
+# The environment a process of fake_proc was started with, NUL-separated.
+fake_proc_env() { # <pid> <NAME=value>...
+  local pid entry
+  pid=$1
+  shift
+  : > "$PROC_ROOT/$pid/environ"
+  for entry in "$@"; do printf '%s\000' "$entry" >> "$PROC_ROOT/$pid/environ"; done
+}
+
+# The working directory of a process of fake_proc: a link, as Linux has it,
+# naming the folder whether or not it exists.
+fake_proc_cwd() { # <pid> <folder>
+  ln -s "$2" "$PROC_ROOT/$1/cwd"
+}
+
 # Claude Code's session file for a pid, shaped as it writes one: one line, no
 # trailing newline, procStart as a string. The entrypoint is cli for an
-# interactive Claude, the default, and sdk-cli for a `claude -p` run.
-fake_claude_session() { # <pid> <session id> <procStart> [entrypoint]
-  mkdir -p "$HOME/.claude/sessions"
+# interactive Claude, the default, and sdk-cli for a `claude -p` run. It goes
+# in the Claude's config folder, ~/.claude unless one is named.
+fake_claude_session() { # <pid> <session id> <procStart> [entrypoint] [config folder]
+  local config
+  config=${5:-$HOME/.claude}
+  mkdir -p "$config/sessions"
   printf '{"pid":%s,"sessionId":"%s","cwd":"/w","startedAt":1796709137579,"procStart":"%s","version":"2.1.339","kind":"interactive","entrypoint":"%s","tmux":"1:@3.%%5","name":"w-1","status":"idle"}' \
-    "$1" "$2" "$3" "${4:-cli}" > "$HOME/.claude/sessions/$1.json"
+    "$1" "$2" "$3" "${4:-cli}" > "$config/sessions/$1.json"
 }
 
 # What the command line would have set.

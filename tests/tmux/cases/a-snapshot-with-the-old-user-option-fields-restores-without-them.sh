@@ -18,17 +18,18 @@ settle
 before=$(state)
 
 run -L "$L" save || fail "save failed"
-# The records rewritten with the five fields added. The last pane's five are
-# empty, and no pane runs a launcher, so its record ends in six US, the shape
-# most saved records have. The pane before it has the five set and @status
-# empty, so its record ends in one US. The rest have the five set, a newline in
-# @status.
+# The file rewritten as a version 2 one: each record's first six fields, the
+# foreground command, an empty launcher, and the five fields. The last pane's
+# five are empty, so its record ends in six US, the shape most saved records
+# had. The pane before it has the five set and @status empty, so its record
+# ends in one US. The rest have the five set, a newline in @status.
 old=$SNAP/old.snap
 {
-  sed -n 1,2p "$SNAP/current.snap"
-  sed 1,2d "$SNAP/current.snap" | awk -v RS="$RS" -v us="$US" '
+  echo 'tmux-snapshot 2'
+  sed -n 2p "$SNAP/current.snap"
+  sed 1,2d "$SNAP/current.snap" | awk -v RS="$RS" -F "$US" -v us="$US" '
     { sub(/^\n/, "") }
-    $0 != "" { n++; rec[n] = $0 }
+    $0 != "" { n++; rec[n] = $1 us $2 us $3 us $4 us $5 us $6 us "sh" us }
     END {
       for (i = 1; i <= n; i++) {
         if (i == n) { printf "%s%s%s%s%s%s\036\n", rec[i], us, us, us, us, us; continue }
