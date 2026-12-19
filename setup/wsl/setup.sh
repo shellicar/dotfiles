@@ -15,8 +15,8 @@ apt_packages() {
   packages=$(grep -vE '^[[:space:]]*(#|$)' "$DIR/packages") || return
   # shellcheck disable=SC2086  # one word per package
   sudo apt-get install -y $packages || return
-  # wslu where this release's archive has it (24.04 does, 26.04 does not);
-  # home/wsl/bin/wslvar and wslview stand in otherwise.
+  # wslu where this release's archive has it (24.04 does, 26.04 does not):
+  # 24.04's xdg-open needs its wslview to open links in Windows.
   if apt-cache show wslu >/dev/null 2>&1; then sudo apt-get install -y wslu || return; fi
 }
 
