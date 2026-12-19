@@ -1,4 +1,4 @@
-# Sourced by the tmux-snapshot cases, after harness.sh.
+# Sourced by snapshot-setup.sh, after harness.sh.
 #
 # A live server described as tables, and the listings tmux would print for
 # it. The listing renders whatever -F format it is asked for, the way tmux does,
@@ -13,6 +13,8 @@
 #                  [<US> 1 when it is in copy mode] (its pane id is % and the
 #                  pid, which keeps it unique)
 #
+# A case fills them with fake_session, fake_window and fake_pane.
+#
 # No sessions means no server, and the listings fail as tmux's do.
 
 FUS=$(printf '\037')
@@ -20,6 +22,54 @@ FRS=$(printf '\036')
 FAKE_SESSIONS=''
 FAKE_WINDOWS=''
 FAKE_PANES=''
+
+# Adds a session to the live server unless it has one with that name. FAKE_ID
+# becomes its id, the lowest free one for a new session.
+fake_session() { # <name>
+  local id name n
+  while IFS=$FUS read -r id name; do
+    [ -n "$id" ] || continue
+    [ "$name" = "$1" ] && { FAKE_ID=$id; return 0; }
+  done <<EOF
+$FAKE_SESSIONS
+EOF
+  n=0
+  while :; do
+    FAKE_ID="\$$n"
+    case $NL$FAKE_SESSIONS in *"$NL$FAKE_ID$FUS"*) n=$((n + 1)) ;; *) break ;; esac
+  done
+  FAKE_SESSIONS=${FAKE_SESSIONS:+$FAKE_SESSIONS$NL}$FAKE_ID$FUS$1
+}
+
+# Adds a window, and its session, unless the server has them.
+fake_window() { # <session> <window index>
+  fake_session "$1"
+  case $NL$FAKE_WINDOWS$NL in *"$NL$FAKE_ID$FUS$2$NL"*) return 0 ;; esac
+  FAKE_WINDOWS=${FAKE_WINDOWS:+$FAKE_WINDOWS$NL}$FAKE_ID$FUS$2
+}
+
+# What a pane has when a case does not say. The same for a live pane and a saved
+# one, so a saved pane matches the live one it came from.
+PANE_WINDOW_NAME=code
+PANE_LAYOUT=lay
+PANE_COMMAND=zsh
+
+# Adds a live pane, and its window and session unless the server has them.
+fake_pane() { # <session> <window index>[:<window name>] <pane index> <cwd> <pid> [command] [copy-mode]
+  local in_mode
+  case ${7:-} in
+    '') in_mode='' ;;
+    copy-mode) in_mode=1 ;;
+    *) fail "fake_pane: unknown mode: $7" ;;
+  esac
+  fake_window "$1" "${2%%:*}"
+  FAKE_PANES=${FAKE_PANES:+$FAKE_PANES$NL}$(snap_line "$FAKE_ID" "${2%%:*}" "$(window_name "$2")" \
+    "$PANE_LAYOUT" "$3" "$4" "${6:-$PANE_COMMAND}" "$5" "$in_mode")
+}
+
+window_name() { # <window index>[:<window name>]
+  case $1 in *:*) printf '%s' "${1#*:}" ;; *) printf '%s' "$PANE_WINDOW_NAME" ;; esac
+}
 
 # Substitutes each #{name} in a format with its value, and each
 # #{s/[<US><RS>]/_/:name} with the value with every US and RS in it replaced by
@@ -189,25 +239,48 @@ snap_line() {
   printf '%s\n' "$*"
 }
 
-# A pane record in the snapshot format, ended by RS and a newline: session,
-# window index, window name, layout, pane index, cwd, command, launcher. Any
-# further arguments become further fields, which is how a case builds a record
-# in the older form that also held @title, @colour, @state, @role and @status.
-snap_record() {
+# What a save writes for a pane, by what the pane was running: a plain shell, a
+# Claude Code session (with the arguments after `claude`), or the launcher. A
+# case uses these for the snapshot it restores and for the one it expects.
+saved_shell() { # <session> <window index>[:<window name>] <pane index> [cwd]
+  saved_pane "$1" "$2" "$3" "${4:-/}" ''
+}
+
+saved_claude() { # <session> <window index>[:<window name>] <pane index> <cwd> <session id> [argument...]
+  local session window pane cwd id
+  session=$1 window=$2 pane=$3 cwd=$4 id=$5
+  shift 5
+  saved_pane "$session" "$window" "$pane" "$cwd" "claude $id" claude "$@"
+}
+
+saved_launcher() { # <session> <window index>[:<window name>] <pane index> <cwd>
+  saved_pane "$1" "$2" "$3" "$4" start-v2.mjs
+}
+
+# The order of a saved pane's fields, for the three above.
+saved_pane() { # <session> <window index>[:<window name>] <pane index> <cwd> <field for what it ran...>
+  local session window pane cwd
+  session=$1 window=$2 pane=$3 cwd=$4
+  shift 4
+  snap_record "$session" "${window%%:*}" "$(window_name "$window")" "$PANE_LAYOUT" "$pane" "$cwd" "$PANE_COMMAND" "$@"
+}
+
+# A pane record from its fields as the file holds them, ended by RS and a
+# newline. Only a case about the file format calls it directly.
+snap_record() { # <field...>
   local IFS
   IFS=$FUS
   printf '%s%s\n' "$*" "$FRS"
 }
 
-# A pane record with the fields a case does not care about filled in.
-snap_pane() { # <session> <window index> <window name> <pane index> [cwd] [launcher]
-  snap_record "$1" "$2" "$3" "layout-$2" "$4" "${5:-/}" sh "${6:-}"
-}
-
 # A snapshot file in the format: the version line, the saved line, the panes.
 snap_file() { # <file> <pane records>
+  mkdir -p "${1%/*}"
   printf 'tmux-snapshot 2\nsaved 2026-10-09 12:00\n%s\n' "$2" > "$1"
 }
+
+# The pane records of the snapshot the last save wrote.
+written_panes() { sed 1,2d "$SNAP_DIR/current.snap"; }
 
 # Snapshots go under the case's own directory, never the real one, and so do
 # Claude Code's session files, which the library finds under HOME.
@@ -336,14 +409,12 @@ fake_typed_in() { # <cwd>
 
 # A process in a fake /proc under PROC_ROOT, laid out as Linux lays it out: one
 # thread, its stat with the start time as field 22, its children, and its
-# cmdline NUL-separated. PROC_ROOT/self/stat is made too, which is what makes
-# the library read /proc.
+# cmdline NUL-separated.
 fake_proc() { # <pid> <start time> <children> <argv...>
   local pid start children arg
   pid=$1 start=$2 children=$3
   shift 3
-  mkdir -p "$PROC_ROOT/self" "$PROC_ROOT/$pid/task/$pid"
-  : > "$PROC_ROOT/self/stat"
+  mkdir -p "$PROC_ROOT/$pid/task/$pid"
   printf '%s (%s) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$pid" "${1##*/}" "$start" > "$PROC_ROOT/$pid/stat"
   cp "$PROC_ROOT/$pid/stat" "$PROC_ROOT/$pid/task/$pid/stat"
   printf '%s' "$children" > "$PROC_ROOT/$pid/task/$pid/children"

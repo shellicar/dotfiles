@@ -3,12 +3,8 @@
 # the value unreadable) is due: the throttle has nothing to measure against. An
 # empty value and a non-numeric one both count as never-saved.
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'the sweep treats a never-saved server as due'
 

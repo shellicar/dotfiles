@@ -2,12 +2,8 @@
 # First-save hold: a server up for less than the interval has nothing worth
 # saving yet, whether or not it has ever saved.
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'the sweep holds a server younger than the interval'
 

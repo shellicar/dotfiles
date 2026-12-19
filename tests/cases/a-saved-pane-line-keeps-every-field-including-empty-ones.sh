@@ -1,17 +1,9 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'a pane record written and read back keeps every field: empty ones, the last one, and newlines inside'
-
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
 
 # Four panes of window 3 in the session "", given out of order:
 #   0: a cwd with spaces, a backslash, leading and trailing blanks, ':' and
@@ -27,13 +19,12 @@ records=$(
   snap_record '' 3 ' my win ' "$layout" 2 '/p a/a\b' node ''
 )
 
-dir=$(snapshot_dir fake)
 snapshot_write fake '2026-10-09 07:05' "$records" || fail "write failed: $SAVE_ERROR"
-assert_eq "$(sed -n 1,2p "$dir/current.snap")" "tmux-snapshot 2${NL}saved 2026-10-09 07:05"
-assert_eq "$(sed 1,2d "$dir/current.snap")" "$records"
-snapshot_accepts "$dir/current.snap" || fail "the file it wrote was refused"
+assert_eq "$(sed -n 1,2p "$SNAP_DIR/current.snap")" "tmux-snapshot 2${NL}saved 2026-10-09 07:05"
+assert_eq "$(written_panes)" "$records"
+snapshot_accepts "$SNAP_DIR/current.snap" || fail "the file it wrote was refused"
 
-read_back=$(snapshot_panes "$dir/current.snap")
+read_back=$(snapshot_panes "$SNAP_DIR/current.snap")
 assert_eq "$(count_records "$read_back")" 4
 
 # Every field of the next pane read back, in sorted order.
@@ -59,4 +50,4 @@ expect_pane '' 3 ' my win ' "$layout" 2 '/p a/a\b' node ''
 expect_pane '' 3 ' my win ' "$layout" 3 "/p a/nl${NL}dir${NL}" node ''
 
 # The window is one window of four panes, not split at the newlines.
-assert_eq "$(snapshot_windows "$(snapshot_panes "$dir/current.snap")")" "$(snap_line '' 3 ' my win ' 4)"
+assert_eq "$(snapshot_windows "$(snapshot_panes "$SNAP_DIR/current.snap")")" "$(snap_line '' 3 ' my win ' 4)"

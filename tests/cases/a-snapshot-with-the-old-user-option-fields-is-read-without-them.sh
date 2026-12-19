@@ -1,30 +1,19 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'a version 2 snapshot whose records carry @title, @colour, @state, @role and @status is read, the launcher in place and the window whole'
 
-FAKE_SESSIONS="\$0${FUS}main"
-FAKE_WINDOWS="\$0${FUS}0"
-tmux_says() { fake_listing "$@" || fail "unexpected: tmux $*"; }
-
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
+TMUX_ANSWERS=fake_listing
+fake_window main 0
 
 # Records as a save wrote them while the five options were saved: eight fields,
 # then @title, @colour, @state, @role, @status. Pane 0 has no launcher and every
 # option set, a newline in @status; pane 1 has a launcher and an empty @status,
 # so its record ends in US; pane 2 has no launcher and every option empty, so
 # its record ends in six US, the shape most saved records have.
-dir=$(snapshot_dir fake)
-mkdir -p "$dir"
-snap_file "$dir/current.snap" "$(
+snap_file "$SNAP_DIR/current.snap" "$(
   snap_record main 3 logs lay 0 /a sh '' 'Build logs' colour33 busy watcher "tail${NL}-f"
   snap_record main 3 logs lay 1 /b node start-v2.mjs 'Build logs' colour33 busy role ''
   snap_record main 3 logs lay 2 /c sh '' '' '' '' '' ''

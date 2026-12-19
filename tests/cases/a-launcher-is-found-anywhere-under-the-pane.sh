@@ -1,17 +1,9 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'the allowlisted launcher is found below a wrapper, and other scripts are not'
-
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
 
 # 100 is the pane's shell. Under it a node wrapper (200) running a script that
 # is not allowlisted, and under that the launcher (300), with arguments. 400 is

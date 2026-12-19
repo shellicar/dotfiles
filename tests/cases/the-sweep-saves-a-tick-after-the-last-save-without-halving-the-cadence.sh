@@ -5,12 +5,8 @@
 # lets that still save; without it the gate would want >= interval, skip the
 # tick, and halve the cadence. A save much newer than that is still throttled.
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'the sweep saves a tick after the last save without halving the cadence'
 

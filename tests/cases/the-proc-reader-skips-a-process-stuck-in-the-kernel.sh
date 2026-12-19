@@ -1,21 +1,12 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'the /proc reader walks children of every thread and skips a process with a thread in state D'
 
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
-
 # A /proc laid out as Linux lays it out: stat per thread, children per thread,
 # cmdline NUL-separated.
-PROC_ROOT=$WORK/proc
 proc() { # <pid> <comm> <state per thread...>
   local pid comm tid
   pid=$1 comm=$2
@@ -28,8 +19,6 @@ proc() { # <pid> <comm> <state per thread...>
     tid=$((tid + 1))
   done
 }
-mkdir -p "$PROC_ROOT/self"
-: > "$PROC_ROOT/self/stat"
 
 # 10: the shell. Its second thread (11) has child 20. 20 runs the launcher, its
 # comm holding ') D (' to catch a state read by splitting.

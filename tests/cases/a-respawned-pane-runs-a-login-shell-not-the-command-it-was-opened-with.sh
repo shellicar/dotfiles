@@ -1,42 +1,22 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'a pane resumed in place is respawned with the default shell as a login shell, as a new window gets, not with the command the pane was opened with'
 
-A=04f4ebc0-3717-441f-8297-1ef9301eda42
-FAKE_SESSIONS="\$0${FUS}main"
-FAKE_WINDOWS="\$0${FUS}0"
-tmux_says() {
-  fake_listing "$@" && return 0
-  [ $? -eq 2 ] || return 1
-  fake_build "$@" && return 0
-  [ $? -eq 2 ] || return 1
-  fail "unexpected: tmux $*"
-}
-
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
-
-PROC_ROOT=$WORK/proc
-mkdir -p "$HOME" "$WORK/a" "$WORK/b" "$(snapshot_dir fake)"
+TMUX_ANSWERS='fake_listing fake_build'
 
 # Pane 0 was opened with a command of its own, which ran a Claude and left a
 # shell; that Claude has exited.
-FAKE_PANES="\$0${FUS}0${FUS}code${FUS}lay${FUS}0${FUS}$WORK/a${FUS}sh${FUS}100
-\$0${FUS}0${FUS}code${FUS}lay${FUS}1${FUS}$WORK/b${FUS}zsh${FUS}110"
+fake_pane main 0 0 "$WORK/a" 100 sh
+fake_pane main 0 1 "$WORK/b" 110
 FAKE_START_COMMANDS="100${FUS}sh -c 'claude; exec sh -l'"
 fake_proc 100 7000 '' -sh
 fake_proc 110 7000 '' -zsh
-snap_file "$(snapshot_dir fake)/current.snap" "$(
-  snap_record main 0 code lay 0 "$WORK/a" claude "claude $A" claude
-  snap_record main 0 code lay 1 "$WORK/b" zsh ''
+snap_file "$SNAP_DIR/current.snap" "$(
+  saved_claude main 0 0 "$WORK/a" "$SESSION_A"
+  saved_shell main 0 1 "$WORK/b"
 )"
 
 APPLY=1

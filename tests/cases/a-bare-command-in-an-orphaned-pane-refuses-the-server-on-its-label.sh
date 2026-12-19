@@ -1,11 +1,7 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'run bare from a pane whose server lost its socket, the command refuses the server now on that label'
 
@@ -16,10 +12,6 @@ tmux_says() {
     *) fail "unexpected: tmux $*" ;;
   esac
 }
-
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
 
 # The socket path holds a comma, so $TMUX is cut from the right.
 TMUX=/tmp/tmux-1000/my,label,4242,0

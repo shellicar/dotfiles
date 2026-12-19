@@ -1,21 +1,9 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'a thread in state D is found from a stat file with no newline at its end, or with a newline inside its comm, and its process is skipped'
-
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
-
-PROC_ROOT=$WORK/proc
-mkdir -p "$PROC_ROOT/self"
-: > "$PROC_ROOT/self/stat"
 
 # 30's second thread is in D, and its stat has no newline at the end. 40's
 # only thread is in D, and its comm holds a newline, so the state is on the

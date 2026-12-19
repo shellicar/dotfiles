@@ -1,21 +1,13 @@
 #!/bin/sh
 set -u
-TESTS=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$TESTS/.." && pwd)
-# shellcheck source=../harness.sh
-. "$TESTS/harness.sh"
-# shellcheck source=../fake-tmux.sh
-. "$TESTS/fake-tmux.sh"
+# shellcheck source=../snapshot-setup.sh
+. "$(dirname "$0")/../snapshot-setup.sh"
 
 describe 'without /proc, one ps table is read and each command is kept whole'
 
 # This is the reader a Mac uses. The table is what `ps -ww -axo
 # pid=,ppid=,command=` prints: right-aligned pids, then the command with its
 # own spaces. Whether a Mac's ps prints exactly this is not tested here.
-guard_path
-# shellcheck source=../../home/common/lib/tmux-snapshot.sh
-. "$REPO/home/common/lib/tmux-snapshot.sh"
-
 PS_CALLS=$WORK/ps-calls
 ps() {
   echo x >> "$PS_CALLS"
