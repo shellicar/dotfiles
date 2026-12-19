@@ -1,0 +1,17 @@
+[Unit]
+Description=Mount the disk WSL distros share for Claude tooling
+# WSL forgets what `wsl --mount` attached each time its virtual machine stops.
+# Skipped on a machine without the disk, and when the disk is already mounted.
+ConditionPathExists=/mnt/d/WSL/claude-tooling/store.vhdx
+ConditionPathIsMountPoint=!/mnt/wsl/claude-tooling
+
+[Service]
+Type=oneshot
+# Distros starting together each try, and all but one are refused. So a refusal
+# is ignored (the leading -), and what decides is the mount appearing.
+ExecStart=-/mnt/c/Windows/System32/wsl.exe --mount --vhd D:\\WSL\\claude-tooling\\store.vhdx --name claude-tooling --type ext4
+ExecStartPost=/bin/sh -c 'until mountpoint -q /mnt/wsl/claude-tooling; do sleep 0.25; done'
+TimeoutStartSec=30
+
+[Install]
+WantedBy=default.target

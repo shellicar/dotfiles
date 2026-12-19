@@ -19,6 +19,7 @@ tree_command home/wsl/bin/gpg-bridge-install 1
 
 "$SETUP_TREE/setup/wsl/setup.sh" >/dev/null 2>&1
 
-expected='tmux-snapshot-sweep.timer'
+expected='tmux-snapshot-sweep.timer
+claude-tooling-mount.service'
 actual=$(cat "$ENABLED_UNITS")
 assert_eq "$actual" "$expected"

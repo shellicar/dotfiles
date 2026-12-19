@@ -42,7 +42,16 @@ tmux_autosave() {
   systemctl --user enable --now tmux-snapshot-sweep.timer
 }
 
+# Mount the disk every distro shares for Claude tooling, now and each time the
+# distro starts. The unit is linked by install.sh, as the timer above is, and
+# skips itself on a machine that has no such disk.
+claude_tooling_disk() {
+  systemctl --user daemon-reload || return
+  systemctl --user enable --now claude-tooling-mount.service
+}
+
 step 'APT packages for WSL' apt_packages
 step 'gpg bridge to Windows' gpg_bridge
 step 'tmux autosave timer' tmux_autosave
+step 'shared Claude tooling disk' claude_tooling_disk
 steps_report
