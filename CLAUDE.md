@@ -245,8 +245,10 @@ this file alone.
   `pre-commit` delegates to the repo's own `.git/hooks/pre-commit` when one
   exists, so a per-repo hook still runs. `commit-msg` delegates the same way,
   after adding a `Claude-Session: <id>` trailer to commits made from a Claude Code
-  session, but only where `claude.sessionTrailer = true` is set (per org, in
-  `.gitconfig.d/<org>`).
+  session, and a `Claude-Agent: <id>` one when a subagent made it, but only where
+  `claude.sessionTrailer = true` is set (per org, in `.gitconfig.d/<org>`). The
+  subagent's ID comes from the `commit-agent` mod in `skills-baseline`. Lines
+  already there are replaced, so after an amend they name who amended it.
 - **`[cleanup]` is per org, set beside `user.email`**: `git-cleanup` reads
   `cleanup.subscription`, a subscription in the ADO org's tenant, which is what
   selects the identity to mint an ADO token as. Without it the PR check is skipped

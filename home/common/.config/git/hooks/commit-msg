@@ -1,15 +1,27 @@
 #!/bin/sh
 
-# Tags commits made from a Claude Code session with that session's ID, in repos
+# Tags commits made from a Claude Code session with that session's ID, and a
+# subagent's with its own ID too when the commit-agent mod gives it, in repos
 # whose config sets claude.sessionTrailer = true (e.g. in .gitconfig.d/<org>).
-add_session_trailer() {
+add_claude_trailers() {
   [ -n "$CLAUDE_CODE_SESSION_ID" ] || return 0
   [ "$(git config --type=bool claude.sessionTrailer)" = true ] || return 0
   # Git aborts on an empty message only after this hook runs, so an empty one
   # must stay empty. The sed drops what `git commit -v` adds below its scissors.
   sed "/^. -\{24\} >8 -\{24\}\$/,\$d" "$1" | git stripspace --strip-comments | grep -q . || return 0
-  git interpret-trailers --in-place --if-exists doNothing \
-    --trailer "Claude-Session: $CLAUDE_CODE_SESSION_ID" "$1"
+  # Any already there go first, wherever they are: they are from before an amend
+  # or a reword, or Claude typed them. Claude Code can tell it to, with a claude.ai
+  # link for the session, and it can make an ID up. One word after the colon, so a
+  # sentence that starts the same way stays. LC_ALL=C because a Mac's sed stops at
+  # a byte that isn't UTF-8.
+  kept=$(LC_ALL=C sed -e '/^[Cc]laude-[Ss]ession:[[:space:]]*[^[:space:]]*[[:space:]]*$/d' \
+    -e '/^[Cc]laude-[Aa]gent:[[:space:]]*[^[:space:]]*[[:space:]]*$/d' "$1") && printf '%s\n' "$kept" > "$1"
+  git interpret-trailers --in-place --trailer "Claude-Session: $CLAUDE_CODE_SESSION_ID" "$1"
+  # Only a lower-case hex ID is used; anything else is left off.
+  case "$CLAUDE_AGENT_ID" in
+    "" | *[!0-9a-f]*) ;;
+    *) git interpret-trailers --in-place --trailer "Claude-Agent: $CLAUDE_AGENT_ID" "$1" ;;
+  esac
 }
 
 run_local_hook() {
@@ -21,5 +33,5 @@ run_local_hook() {
   fi
 }
 
-add_session_trailer "$1"
+add_claude_trailers "$1"
 run_local_hook "$@"
