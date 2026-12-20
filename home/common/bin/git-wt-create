@@ -95,7 +95,11 @@ case $mode in
 esac
 
 if [ -f "$dest/package.json" ] && grep -q '"packageManager": *"pnpm@' "$dest/package.json"; then
-  (cd "$dest" && pnpm install --frozen-lockfile) >&2 || exit 1
+  if command -v pnpm >/dev/null 2>&1; then
+    (cd "$dest" && pnpm install --frozen-lockfile) >&2 || exit 1
+  else
+    echo "pnpm not found: dependencies not installed in $dest" >&2
+  fi
 fi
 
 echo "$dest"
