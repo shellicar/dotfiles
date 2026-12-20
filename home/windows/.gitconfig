@@ -6,6 +6,8 @@
 	; ~/.config/git/hooks, which common names, isn't linked on Windows
 	hooksPath = ~/dotfiles/home/common/.config/git/hooks
 	excludesfile = ~/dotfiles/.gitignore_global
+	; Git for Windows defaults to true, which checks files out with CRLF
+	autocrlf = input
 [gpg]
 	; Git's bundled gpg has its own empty keyring; GnuPG for Windows has the card's key
 	program = C:/Program Files/GnuPG/bin/gpg.exe
