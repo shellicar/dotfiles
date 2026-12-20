@@ -13,8 +13,8 @@ only when there's something to put in them.
 
 Each OS has one supported shell: zsh on macOS, bash on Linux and WSL2. Windows is
 partially supported: only its git config, with signing, and its psmux config, in
-`home/windows/`. `install.sh` and the setup scripts don't run there, so the real
-`~/.gitconfig` and `~/.psmux.conf` load those files instead of linking to them.
+`home/windows/`. `install.sh` doesn't run there: `setup.ps1` writes a real
+`~/.gitconfig` and `~/.psmux.conf` that load those files.
 Nothing here has to make zsh work on Linux or bash work on macOS.
 
 ## Setup
@@ -33,6 +33,11 @@ Nothing here has to make zsh work on Linux or bash work on macOS.
   `setup/macos/Brewfile`, and Linux first installs APT packages from
   `setup/linux/packages`. pnpm comes from its own installer, at the major in
   `setup/versions`. Safe to run on a bare machine.
+- `./setup.ps1` (Windows): installs `setup/windows/packages.json` with winget,
+  writes the `~/.gitconfig` and `~/.psmux.conf` that load `home/windows/`, marks
+  the signing key trusted, and sets uv to use only its own Pythons. Clone to
+  `~/dotfiles` first. A config already there is moved to `<name>.pre-dotfiles`.
+  Where scripts are blocked: `powershell -ExecutionPolicy Bypass -File setup.ps1`.
 
 ## Shell config
 

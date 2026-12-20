@@ -14,8 +14,8 @@ single source of OS truth.
 
 Each OS has one supported shell: zsh on macOS, bash on Linux and WSL2. Windows is
 partially supported: only its git config, with signing, and its psmux config, in
-`home/windows/`. `install.sh` and the setup scripts don't run there, so the real
-`~/.gitconfig` and `~/.psmux.conf` load those files instead of linking to them.
+`home/windows/`. `install.sh` doesn't run there: `setup.ps1` writes a real
+`~/.gitconfig` and `~/.psmux.conf` that load those files.
 Nothing here has to make zsh work on Linux or bash work on macOS.
 
 ## Invariants — do not break these
@@ -146,6 +146,7 @@ worked out.
 
 - `install.sh` — symlink installer (`home/` → `$HOME`)
 - `setup.sh` → `setup/<os>/setup.sh` — per-OS bootstrap
+- `setup.ps1` → `setup/windows/setup.ps1`: the same for Windows, with winget
 - `load.sh` — shell-config router (`env` / `interactive` phases)
 - `get-os.sh` — OS detection oracle
 - `home/common/bin/` — executables linked per-file into `~/bin`, which `path.sh`
@@ -356,6 +357,12 @@ read-only, so the unit cases in `tests/cases/` fake unit
 state with a `systemctl` in `tests/fake-system.sh`. Run it after changing
 `system.sh` or `home/common/lib/system.sh`. A missing docker, or an image that
 will not build, exits 64; it never skips.
+
+`tests/windows/run.ps1` tests `setup/windows/setup.ps1`, and is not part of
+`./test.sh` either. It uses a temporary home folder and stand-ins for winget, gpg
+and the user environment variables, so it changes nothing on the machine. Run it
+after changing that script, in both Windows PowerShell 5.1 (the only one on a new
+machine) and 7.
 
 A case in `tests/cases/` builds no repository. It sources the library, replaces
 `git` with a shell function backed by a fake commit graph, and asserts on what
