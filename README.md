@@ -12,7 +12,10 @@ the condition; there is no runtime `if macos` branching, and overlay files exist
 only when there's something to put in them.
 
 Each OS has one supported shell: zsh on macOS, bash on Linux and WSL2. Windows is
-not supported. Nothing here has to make zsh work on Linux or bash work on macOS.
+partially supported: only its git config, with signing, and its psmux config, in
+`home/windows/`. `install.sh` and the setup scripts don't run there, so the real
+`~/.gitconfig` and `~/.psmux.conf` load those files instead of linking to them.
+Nothing here has to make zsh work on Linux or bash work on macOS.
 
 ## Setup
 
