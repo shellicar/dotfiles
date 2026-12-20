@@ -2,6 +2,7 @@
 # pnpm is not here: a Brewfile cannot hold it to one major.
 
 brew "fnm"        # Node version manager
+brew "uv"         # Python, only ever through uv: never add python itself here
 brew "tmux"       # .tmux.conf and the prompt status hooks
 brew "go"         # toolchain
 brew "rclone"     # azure-files-sync
