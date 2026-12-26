@@ -34,8 +34,10 @@ Nothing here has to make zsh work on Linux or bash work on macOS.
   `setup/linux/packages`. pnpm comes from its own installer, at the major in
   `setup/versions`. Safe to run on a bare machine.
 - `./setup.ps1` (Windows): installs `setup/windows/packages.json` with winget,
-  writes the `~/.gitconfig` and `~/.psmux.conf` that load `home/windows/`, marks
-  the signing key trusted, and sets uv to use only its own Pythons. Clone to
+  writes the `~/.gitconfig`, `~/.psmux.conf` and PowerShell 7 profile that load
+  `home/windows/`, marks the signing key trusted, and sets uv to use only its
+  own Pythons. It installs fnm, which the profile loads, and pnpm with its own
+  installer at the major in `setup/versions`. Clone to
   `~/dotfiles` first. A config already there is moved to `<name>.pre-dotfiles`.
   Where scripts are blocked: `powershell -ExecutionPolicy Bypass -File setup.ps1`.
 

@@ -12,10 +12,10 @@ shellicar's dotfiles, cloned to `~/dotfiles`. Configuration is a **common base +
 per-OS overlay**; the OS comes from `get-os.sh` (`wsl` | `macos` | `linux`), the
 single source of OS truth.
 
-Each OS has one supported shell: zsh on macOS, bash on Linux and WSL2. Windows is
-partially supported: only its git config, with signing, and its psmux config, in
-`home/windows/`. `install.sh` doesn't run there: `setup.ps1` writes a real
-`~/.gitconfig` and `~/.psmux.conf` that load those files.
+Each OS has one supported shell: zsh on macOS, bash on Linux and WSL2, and
+PowerShell 7 on Windows. Windows is partially supported. `install.sh` doesn't run
+there: `setup.ps1` installs its packages with winget, and writes real files in
+the home folder that load their versions in `home/windows/`.
 Nothing here has to make zsh work on Linux or bash work on macOS.
 
 ## Invariants — do not break these
@@ -361,8 +361,9 @@ state with a `systemctl` in `tests/fake-system.sh`. Run it after changing
 will not build, exits 64; it never skips.
 
 `tests/windows/run.ps1` tests `setup/windows/setup.ps1`, and is not part of
-`./test.sh` either. It uses a temporary home folder and stand-ins for winget, gpg
-and the user environment variables, so it changes nothing on the machine. Run it
+`./test.sh` either. It uses a temporary home folder and stand-ins for the
+programs the script runs and the machine settings it writes, so it changes
+nothing on the machine. Run it
 after changing that script, in both Windows PowerShell 5.1 (the only one on a new
 machine) and 7.
 

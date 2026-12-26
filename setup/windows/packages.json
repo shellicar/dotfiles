@@ -6,7 +6,9 @@
         { "PackageIdentifier": "Git.Git" },
         { "PackageIdentifier": "GnuPG.GnuPG" },
         { "PackageIdentifier": "jqlang.jq" },
-        { "PackageIdentifier": "astral-sh.uv" }
+        { "PackageIdentifier": "astral-sh.uv" },
+        { "PackageIdentifier": "Schniz.fnm" },
+        { "PackageIdentifier": "Microsoft.PowerShell" }
       ],
       "SourceDetails": {
         "Argument": "https://cdn.winget.microsoft.com/cache",
